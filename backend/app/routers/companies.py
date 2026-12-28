@@ -1,0 +1,594 @@
+from datetime import datetime, timezone
+import secrets
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.core.security import get_current_user, record_audit, require_roles
+from app.models.entities import Company, CompanyProduct, MatchingNote, Survey, SurveyInvitation, User
+from app.schemas.schemas import (
+    ActivityVerifyRequest,
+    CompanyCreate,
+    CompanyOut,
+    CompanySurveySummary,
+    CompanyUpdate,
+    DiscoverySourceRecord,
+    MatchingNoteCreate,
+    MatchingNoteOut,
+    ProductCreate,
+    ProductOut,
+    SurveyResponseOut,
+)
+from app.services.discovery_service import analyze_with_llm_if_configured
+from app.services.excel_service import generate_import_template, import_companies_from_excel
+from app.services.kipris_service import verify_company_patents_via_kipris
+from app.services.master_import_service import merge_discovery_sources
+from app.services.ntis_service import verify_company_rnd_via_ntis
+from app.services.scoring_service import compute_global_fit_score
+
+settings = get_settings()
+router = APIRouter(prefix="/api/companies", tags=["companies"])
+
+
+def _serialize_company(company: Company) -> CompanyOut:
+    out = CompanyOut.model_validate(company)
+    invs = sorted(company.invitations or [], key=lambda i: i.id, reverse=True)
+    if invs:
+        latest = invs[0]
+        resp_dict = (
+            SurveyResponseOut.model_validate(latest.response).model_dump()
+            if latest.response
+            else None
+        )
+        out.survey_summary = CompanySurveySummary(
+            invitation_id=latest.id,
+            survey_id=latest.survey_id,
+            survey_title=latest.survey.title if latest.survey else "",
+            token=latest.token,
+            survey_url=f"{settings.public_base_url.rstrip('/')}/s/{latest.token}",
+            status=latest.status,
+            submitted_at=latest.submitted_at,
+            response=resp_dict,
+        )
+    return out
+
+
+@router.get("", response_model=list[CompanyOut])
+def list_companies(
+    q: str = Query("", description="기업명/기술/제품/소재지/사업자번호/대표자 검색"),
+    category: str = Query(""),
+    region: str = Query(""),
+    size: str = Query(""),
+    stage: str = Query(""),
+    activity_status: str = Query(""),
+    source_channel: str = Query(""),
+    survey_status: str = Query(""),
+    has_global_exp: str = Query(""),
+    min_fit_score: int = Query(0),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    query = db.query(Company).options(
+        selectinload(Company.products),
+        selectinload(Company.matching_notes),
+        selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+        selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+    )
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                Company.name.ilike(like),
+                Company.ceo_name.ilike(like),
+                Company.business_reg_no.ilike(like),
+                Company.business_features.ilike(like),
+                Company.core_tech.ilike(like),
+                Company.main_products.ilike(like),
+                Company.region_sido.ilike(like),
+                Company.region_sigungu.ilike(like),
+                Company.data_source.ilike(like),
+                Company.certifications.ilike(like),
+            )
+        )
+    if category:
+        query = query.filter(Company.primary_category == category)
+    if region:
+        query = query.filter(Company.region_sido == region)
+    if size:
+        query = query.filter(Company.company_size == size)
+    if stage:
+        query = query.filter(Company.business_stage == stage)
+    if activity_status:
+        query = query.filter(Company.activity_status == activity_status)
+    if has_global_exp in ("true", "false"):
+        query = query.filter(Company.has_global_exp == (has_global_exp == "true"))
+    if min_fit_score > 0:
+        query = query.filter(Company.global_fit_score >= min_fit_score)
+
+    companies = query.order_by(Company.seq_no.asc().nullslast(), Company.id.asc()).all()
+    results = [_serialize_company(c) for c in companies]
+
+    if source_channel:
+        results = [
+            c
+            for c in results
+            if any(r.get("channel") == source_channel for r in (c.discovery_sources or []))
+        ]
+    if survey_status:
+        results = [c for c in results if c.survey_summary.status == survey_status]
+    return results
+
+
+@router.post("", response_model=CompanyOut)
+def create_company(
+    payload: CompanyCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    data = payload.model_dump()
+    if data.get("business_reg_no") == "":
+        data["business_reg_no"] = None
+    if data.get("business_reg_no"):
+        exists = db.query(Company).filter(Company.business_reg_no == data["business_reg_no"]).first()
+        if exists:
+            raise HTTPException(status_code=400, detail="동일한 사업자등록번호의 기업이 이미 존재합니다.")
+
+    company = Company(**data)
+    company.global_fit_score = compute_global_fit_score(company)
+    db.add(company)
+    db.commit()
+    db.refresh(company)
+    record_audit(db, current_user, "CREATE", "Company", str(company.id), company.name, request)
+    return company
+
+
+@router.get("/excel/template")
+def download_template(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    content = generate_import_template()
+    record_audit(db, current_user, "DOWNLOAD_TEMPLATE", "Company", "", "기업DB 엑셀 업로드 양식", request)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="sleeptech_company_template.xlsx"'},
+    )
+
+
+@router.post("/excel/import")
+async def upload_companies_excel(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    file_bytes = await file.read()
+    result = import_companies_from_excel(db, file_bytes)
+    record_audit(
+        db,
+        current_user,
+        "IMPORT_EXCEL",
+        "Company",
+        "",
+        f"엑셀 업로드: 신규 {result['created']}건, 중복제외 {result['skipped_duplicates']}건",
+        request,
+    )
+    return result
+
+
+@router.get("/{company_id}", response_model=CompanyOut)
+def get_company(
+    company_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+    return _serialize_company(company)
+
+
+@router.post("/{company_id}/discovery-sources", response_model=CompanyOut)
+def add_discovery_source(
+    company_id: int,
+    payload: DiscoverySourceRecord,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """기업 세부정보에 발굴처별 기록 추가."""
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    updated = merge_discovery_sources(company.discovery_sources or [], [payload.model_dump()])
+    company.discovery_sources = updated
+    company.data_source = " / ".join(r.get("label", "") for r in updated)
+    if payload.url:
+        urls = list(company.source_urls or [])
+        if payload.url not in urls:
+            urls.append(payload.url)
+        company.source_urls = urls
+    db.commit()
+    db.refresh(company)
+    record_audit(
+        db,
+        current_user,
+        "ADD_DISCOVERY_SOURCE",
+        "Company",
+        str(company.id),
+        f"{company.name}: [{payload.channel}] {payload.label}",
+        request,
+    )
+    return _serialize_company(company)
+
+
+@router.post("/{company_id}/ensure-survey", response_model=CompanyOut)
+def ensure_company_survey(
+    company_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """해당 기업의 활성 설문 링크가 없으면 자동 발급 후 설문 연동 정보를 반환."""
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    if not company.invitations:
+        survey = db.query(Survey).order_by(Survey.id.asc()).first()
+        if not survey:
+            survey = Survey(
+                title="2026 국내 슬립테크 연관 기업 현황 및 국제협력 수요조사",
+                description="창원산업진흥원 슬립테크 현황조사",
+                status="ACTIVE",
+            )
+            db.add(survey)
+            db.flush()
+        inv = SurveyInvitation(
+            survey_id=survey.id,
+            company_id=company.id,
+            token=f"sleep-{company.id:04d}-{secrets.token_hex(4)}",
+            respondent_name=company.contact_name or "",
+            respondent_email=company.company_email or company.contact_email or "",
+            status="PENDING",
+        )
+        db.add(inv)
+        db.commit()
+        db.refresh(company)
+
+    return _serialize_company(company)
+
+
+@router.patch("/{company_id}", response_model=CompanyOut)
+def update_company(
+    company_id: int,
+    payload: CompanyUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    company = db.get(Company, company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "business_reg_no" in updates and updates["business_reg_no"] == "":
+        updates["business_reg_no"] = None
+    for k, v in updates.items():
+        setattr(company, k, v)
+    company.global_fit_score = compute_global_fit_score(company)
+    db.commit()
+    db.refresh(company)
+    record_audit(db, current_user, "UPDATE", "Company", str(company.id), company.name, request)
+    return company
+
+
+@router.delete("/{company_id}")
+def delete_company(
+    company_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN")),
+):
+    company = db.get(Company, company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+    name = company.name
+    db.delete(company)
+    db.commit()
+    record_audit(db, current_user, "DELETE", "Company", str(company_id), name, request)
+    return {"deleted": True, "id": company_id}
+
+
+@router.post("/{company_id}/verify-activity", response_model=CompanyOut)
+def verify_company_activity(
+    company_id: int,
+    payload: ActivityVerifyRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """슬립테크 관련 기업활동 여부 연구원 최종 검증."""
+    company = db.get(Company, company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    company.activity_status = payload.activity_status
+    company.evidence_checklist = payload.evidence_checklist
+    company.activity_evidence_note = payload.activity_evidence_note
+    company.exclusion_reason = payload.exclusion_reason
+    company.verify_status = payload.verify_status
+    company.verified_by = current_user.name
+    company.verified_at = datetime.now(timezone.utc)
+
+    # 체크리스트 기반 적합도 보정
+    checked = sum(1 for v in payload.evidence_checklist.values() if v)
+    if payload.activity_status == "ACTIVE_SLEEPTECH":
+        company.sleeptech_relevance_score = max(company.sleeptech_relevance_score or 0, 60 + checked * 8)
+        company.sleeptech_relevance_score = min(100, company.sleeptech_relevance_score)
+    elif payload.activity_status in ("NON_SLEEPTECH", "INACTIVE"):
+        company.sleeptech_relevance_score = min(company.sleeptech_relevance_score or 20, 20)
+
+    company.global_fit_score = compute_global_fit_score(company)
+    db.commit()
+    db.refresh(company)
+    record_audit(
+        db,
+        current_user,
+        "VERIFY_ACTIVITY",
+        "Company",
+        str(company.id),
+        f"{company.name} → {payload.activity_status}",
+        request,
+    )
+    return company
+
+
+@router.post("/{company_id}/ai-analyze", response_model=CompanyOut)
+def ai_reanalyze_company(
+    company_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """등록 기업에 대해 AI 자동 요약·분류 및 슬립테크 기업활동 여부 재평가 실행."""
+    company = db.get(Company, company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    raw_text = " ".join(
+        filter(
+            None,
+            [
+                company.core_tech,
+                company.main_products,
+                company.patent_highlights,
+                company.certifications,
+                company.related_industries,
+                company.activity_evidence_note,
+            ],
+        )
+    )
+    analysis = analyze_with_llm_if_configured(
+        company_name=company.name,
+        raw_text=raw_text,
+        source_type="HOMEPAGE",
+        patent_count=company.patent_count or 0,
+        rnd_text=company.rnd_track_record or "",
+    )
+    company.ai_summary = analysis["ai_summary"]
+    company.sleeptech_relevance_score = int(analysis["relevance_score"])
+    if company.verify_status != "VERIFIED":
+        company.activity_status = analysis["predicted_activity"]
+        company.evidence_checklist = analysis["evidence_checklist"]
+    company.activity_evidence_note = (
+        f"[AI 판정 ({analysis['engine_used']})] {analysis['activity_rationale']}"
+    )
+    company.global_fit_score = compute_global_fit_score(company)
+    db.commit()
+    db.refresh(company)
+    record_audit(db, current_user, "AI_ANALYZE", "Company", str(company.id), company.name, request)
+    return company
+
+
+@router.post("/{company_id}/kipris-verify")
+def kipris_verify_company(
+    company_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """KIPRIS Plus 실시간 REST API로 해당 기업의 슬립테크 특허 및 최근 3년 출원 실적을 조회·반영."""
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    result = verify_company_patents_via_kipris(company.name)
+    if not result["success"]:
+        raise HTTPException(status_code=502, detail=result["error"] or "KIPRIS API 조회 실패")
+
+    if result["total_patents"] > 0:
+        company.patent_count = max(company.patent_count or 0, result["total_patents"])
+    if result["highlights"]:
+        company.patent_highlights = " / ".join(
+            f"{h['title']}({h['application_date'][:4]})" for h in result["highlights"][:3]
+        )
+
+    chk = dict(company.evidence_checklist or {})
+    if result["recent_3y_sleeptech_patents"] > 0:
+        chk["patent_recent_3y"] = True
+        company.evidence_checklist = chk
+        company.sleeptech_relevance_score = min(100, max(company.sleeptech_relevance_score or 0, 75))
+
+    summary_note = (
+        f"[KIPRIS 실시간 조회: '{result['query_applicant']}'] 전체 특허 {result['total_patents']}건, "
+        f"슬립테크 관련 {result['sleeptech_patents']}건(최근3년 {result['recent_3y_sleeptech_patents']}건)"
+    )
+    company.activity_evidence_note = (
+        f"{summary_note}\n{company.activity_evidence_note}".strip()
+        if company.activity_evidence_note
+        else summary_note
+    )
+    company.global_fit_score = compute_global_fit_score(company)
+    db.commit()
+    db.refresh(company)
+    record_audit(db, current_user, "KIPRIS_VERIFY", "Company", str(company.id), summary_note, request)
+    return {
+        "kipris": result,
+        "company": _serialize_company(company),
+    }
+
+
+@router.post("/{company_id}/ntis-verify")
+def ntis_verify_company(
+    company_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """NTIS 국가R&D 과제검색 서비스(전체용) API로 해당 기업의 R&D 과제 실적을 실시간 조회·반영."""
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    result = verify_company_rnd_via_ntis(company.name)
+    if not result["success"]:
+        raise HTTPException(status_code=502, detail=result["error"] or "NTIS API 조회 실패")
+
+    if result["highlights"]:
+        rnd_str = " / ".join(
+            f"[{h['year'][:4] if h['year'] else '-'}] {h['title']}" for h in result["highlights"][:3]
+        )
+        company.rnd_track_record = rnd_str
+
+    chk = dict(company.evidence_checklist or {})
+    if result["recent_3y_sleeptech_projects"] > 0:
+        chk["rnd_recent_3y"] = True
+        company.evidence_checklist = chk
+        company.sleeptech_relevance_score = min(100, max(company.sleeptech_relevance_score or 0, 78))
+
+    summary_note = (
+        f"[NTIS 실시간 조회: '{result['query_org']}'] 전체 R&D {result['total_projects']}건, "
+        f"슬립테크 관련 {result['sleeptech_projects']}건(최근3년 {result['recent_3y_sleeptech_projects']}건)"
+    )
+    company.activity_evidence_note = (
+        f"{summary_note}\n{company.activity_evidence_note}".strip()
+        if company.activity_evidence_note
+        else summary_note
+    )
+    company.global_fit_score = compute_global_fit_score(company)
+    db.commit()
+    db.refresh(company)
+    record_audit(db, current_user, "NTIS_VERIFY", "Company", str(company.id), summary_note, request)
+    return {
+        "ntis": result,
+        "company": _serialize_company(company),
+    }
+
+
+@router.post("/{company_id}/products", response_model=ProductOut)
+def add_product(
+    company_id: int,
+    payload: ProductCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    company = db.get(Company, company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+    product = CompanyProduct(company_id=company_id, **payload.model_dump())
+    db.add(product)
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@router.delete("/{company_id}/products/{product_id}")
+def delete_product(
+    company_id: int,
+    product_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    prod = (
+        db.query(CompanyProduct)
+        .filter(CompanyProduct.id == product_id, CompanyProduct.company_id == company_id)
+        .first()
+    )
+    if not prod:
+        raise HTTPException(status_code=404, detail="제품을 찾을 수 없습니다.")
+    db.delete(prod)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.post("/{company_id}/notes", response_model=MatchingNoteOut)
+def add_matching_note(
+    company_id: int,
+    payload: MatchingNoteCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    company = db.get(Company, company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+    note = MatchingNote(company_id=company_id, created_by=current_user.name, **payload.model_dump())
+    db.add(note)
+    db.commit()
+    db.refresh(note)
+    return note

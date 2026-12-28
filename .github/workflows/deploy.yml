@@ -1,0 +1,134 @@
+name: Deploy SleepTech Portal to portal.esgmi.com
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js and build React frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Python and run backend tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Test backend
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt
+          pytest -v
+
+      - name: Configure SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Sync application files to server
+        env:
+          SSH_HOST: ${{ secrets.HOST }}
+          SSH_USER: ${{ secrets.USERNAME }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" "mkdir -p ~/cwip-SleepTech/backend ~/cwip-SleepTech/frontend/dist ~/cwip-SleepTech/deploy"
+
+          rsync -avz --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no" \
+            --exclude ".venv" \
+            --exclude "__pycache__" \
+            --exclude ".pytest_cache" \
+            --exclude "*.db" \
+            --exclude ".env" \
+            backend/ "${SSH_USER}@${SSH_HOST}:~/cwip-SleepTech/backend/"
+
+          rsync -avz --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no" \
+            frontend/dist/ "${SSH_USER}@${SSH_HOST}:~/cwip-SleepTech/frontend/dist/"
+
+          rsync -avz \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no" \
+            .env.example docker-compose.yml README.md deploy/ "${SSH_USER}@${SSH_HOST}:~/cwip-SleepTech/"
+
+      - name: Install Python dependencies and restart portal on port 7000
+        env:
+          SSH_HOST: ${{ secrets.HOST }}
+          SSH_USER: ${{ secrets.USERNAME }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" << 'EOF'
+            set -e
+            cd ~/cwip-SleepTech
+
+            if [ ! -f .env ]; then
+              cp .env.example .env
+            fi
+
+            APP_PORT=$(grep -E '^APP_PORT=' .env | cut -d '=' -f2 | tr -d '\r' || true)
+            APP_PORT=${APP_PORT:-7000}
+
+            cd ~/cwip-SleepTech/backend
+
+            # 가상환경 생성 시도 (python3-venv 미설치 환경이면 user pip 폴백)
+            if [ ! -x .venv/bin/python ]; then
+              python3 -m venv .venv 2>/dev/null || true
+            fi
+
+            if [ -x .venv/bin/pip ]; then
+              .venv/bin/pip install --upgrade pip -q || true
+              .venv/bin/pip install -r requirements.txt -q
+              UVICORN_BIN="$(pwd)/.venv/bin/uvicorn"
+            else
+              python3 -m pip install --user -r requirements.txt -q
+              UVICORN_BIN="$(python3 -m site --user-base)/bin/uvicorn"
+            fi
+
+            # 기존 프로세스 종료
+            if [ -f ~/cwip-SleepTech/server.pid ]; then
+              OLD_PID=$(cat ~/cwip-SleepTech/server.pid || true)
+              if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+                kill "$OLD_PID" || true
+                sleep 2
+              fi
+            fi
+            pkill -f "uvicorn app.main:app" || true
+            sleep 1
+
+            # 백그라운드 기동 (포트 7000, 추후 .env에서 APP_PORT 변경 시 자동 반영)
+            nohup "$UVICORN_BIN" app.main:app --host 0.0.0.0 --port "$APP_PORT" \
+              > ~/cwip-SleepTech/server.log 2>&1 < /dev/null &
+            echo $! > ~/cwip-SleepTech/server.pid
+
+            # 기동 헬스체크 (최대 20초 대기)
+            for i in $(seq 1 10); do
+              if curl -fsS "http://127.0.0.1:${APP_PORT}/api/health"; then
+                echo ""
+                echo "Deployment healthy on port ${APP_PORT}"
+                exit 0
+              fi
+              sleep 2
+            done
+
+            echo "Health check failed. Last 50 lines of server.log:"
+            tail -n 50 ~/cwip-SleepTech/server.log || true
+            exit 1
+          EOF

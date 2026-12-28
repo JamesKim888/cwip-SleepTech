@@ -1,0 +1,636 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  ExternalLink,
+  Globe,
+  Mail,
+  MapPin,
+  Phone,
+  Plus,
+  Save,
+  Sparkles,
+} from 'lucide-react';
+import { api } from '../api/client';
+import {
+  ACTIVITY_META,
+  CATEGORY_LABELS,
+  CHANNEL_BADGE_STYLES,
+  Company,
+  EvidenceChecklist,
+  PAIN_POINT_LABELS,
+  SIZE_LABELS,
+  STAGE_LABELS,
+} from '../types';
+
+const DEFAULT_CHECKLIST: EvidenceChecklist = {
+  homepage_product: false,
+  patent_recent_3y: false,
+  rnd_recent_3y: false,
+  association_or_exhibition: false,
+  active_business_status: true,
+};
+
+export default function CompanyDetailPage() {
+  const { id } = useParams();
+  const [company, setCompany] = useState<Company | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  // 세부정보 편집 폼
+  const [form, setForm] = useState<any>({});
+  // 활동 검증 상태
+  const [verifyStatus, setVerifyStatus] = useState('ACTIVE_SLEEPTECH');
+  const [checklist, setChecklist] = useState<EvidenceChecklist>(DEFAULT_CHECKLIST);
+  const [evidenceNote, setEvidenceNote] = useState('');
+  const [exclusionReason, setExclusionReason] = useState('');
+
+  // 발굴처별 기록 추가 폼
+  const [srcChannel, setSrcChannel] = useState('협회');
+  const [srcLabel, setSrcLabel] = useState('');
+  const [srcUrl, setSrcUrl] = useState('');
+  const [srcNote, setSrcNote] = useState('');
+
+  // 매칭 노트
+  const [notePartner, setNotePartner] = useState('GLOBAL');
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+
+  const syncState = (c: Company) => {
+    setCompany(c);
+    setForm({
+      name: c.name || '',
+      business_reg_no: c.business_reg_no || '',
+      ceo_name: c.ceo_name || '',
+      region_sido: c.region_sido || '',
+      region_sigungu: c.region_sigungu || '',
+      address: c.address || '',
+      company_size: c.company_size || 'SME',
+      website: c.website || '',
+      company_phone: c.company_phone || c.contact_phone || '',
+      company_email: c.company_email || c.contact_email || '',
+      primary_category: c.primary_category || 'SLEEP_ENVIRONMENT',
+      business_stage: c.business_stage || 'COMMERCIAL',
+      business_features: c.business_features || '',
+      core_tech: c.core_tech || '',
+      main_products: c.main_products || '',
+      certifications: c.certifications || '',
+      rnd_track_record: c.rnd_track_record || '',
+      target_countries: c.target_countries || '',
+      international_interest: c.international_interest || 'MEDIUM',
+    });
+    setVerifyStatus(c.activity_status);
+    setChecklist({ ...DEFAULT_CHECKLIST, ...(c.evidence_checklist || {}) });
+    setEvidenceNote(c.activity_evidence_note || '');
+    setExclusionReason(c.exclusion_reason || '');
+  };
+
+  const loadCompany = async () => {
+    setLoading(true);
+    try {
+      const res = await api.get(`/api/companies/${id}`);
+      syncState(res.data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadCompany();
+  }, [id]);
+
+  const handleSaveBasic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await api.patch(`/api/companies/${id}`, form);
+    syncState(res.data);
+    setNotice('기업 세부정보가 저장되었습니다.');
+  };
+
+  const handleAddSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!srcLabel.trim()) return;
+    const res = await api.post(`/api/companies/${id}/discovery-sources`, {
+      channel: srcChannel,
+      label: srcLabel.trim(),
+      url: srcUrl.trim(),
+      note: srcNote.trim(),
+    });
+    syncState(res.data);
+    setSrcLabel('');
+    setSrcUrl('');
+    setSrcNote('');
+    setNotice('발굴처별 기록이 추가되었습니다.');
+  };
+
+  const handleVerifyActivity = async () => {
+    const res = await api.post(`/api/companies/${id}/verify-activity`, {
+      activity_status: verifyStatus,
+      evidence_checklist: checklist,
+      activity_evidence_note: evidenceNote,
+      exclusion_reason: exclusionReason,
+      verify_status: 'VERIFIED',
+    });
+    syncState(res.data);
+    setNotice('슬립테크 기업활동 여부 검증이 확정 저장되었습니다.');
+  };
+
+  const handleKiprisVerify = async () => {
+    try {
+      const res = await api.post(`/api/companies/${id}/kipris-verify`);
+      syncState(res.data.company);
+      const k = res.data.kipris;
+      setNotice(
+        `[KIPRIS 실시간 조회 완료] '${k.query_applicant}' 전체 특허 ${k.total_patents}건 · 슬립테크 ${k.sleeptech_patents}건 (최근3년 ${k.recent_3y_sleeptech_patents}건)`
+      );
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || 'KIPRIS 조회 중 오류가 발생했습니다.');
+    }
+  };
+
+  const handleNtisVerify = async () => {
+    try {
+      const res = await api.post(`/api/companies/${id}/ntis-verify`);
+      syncState(res.data.company);
+      const n = res.data.ntis;
+      setNotice(
+        `[NTIS 실시간 조회 완료] '${n.query_org}' 전체 R&D ${n.total_projects}건 · 슬립테크 ${n.sleeptech_projects}건 (최근3년 ${n.recent_3y_sleeptech_projects}건)`
+      );
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || 'NTIS 조회 중 오류가 발생했습니다.');
+    }
+  };
+
+  const handleAiReanalyze = async () => {
+    const res = await api.post(`/api/companies/${id}/ai-analyze`);
+    syncState(res.data);
+    setNotice('AI 자동 요약 및 슬립테크 적합도 재분석이 완료되었습니다.');
+  };
+
+  const handleAddNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noteTitle.trim()) return;
+    await api.post(`/api/companies/${id}/notes`, {
+      partner_type: notePartner,
+      title: noteTitle,
+      content: noteContent,
+      status: 'CANDIDATE',
+    });
+    setNoteTitle('');
+    setNoteContent('');
+    await loadCompany();
+    setNotice('산·학·연·병 협력 메모가 추가되었습니다.');
+  };
+
+  if (loading || !company) {
+    return <div className="py-20 text-center text-slate-500 text-sm">기업 세부정보를 불러오는 중...</div>;
+  }
+
+  const act = ACTIVITY_META[company.activity_status] || ACTIVITY_META.UNVERIFIED;
+  const surv = company.survey_summary;
+
+  return (
+    <div className="space-y-6">
+      {/* 3단계 연동 내비게이션 바 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/companies" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">
+            <ArrowLeft className="w-3.5 h-3.5" /> 1. 기업 리스트
+          </Link>
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          <span className="px-2.5 py-1 rounded-md bg-brand-700 text-white font-bold">2. 기업 세부정보</span>
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          <Link
+            to={`/companies/${company.id}/survey`}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" /> 3. 설문조사 결과 ({surv?.status === 'SUBMITTED' ? '응답완료' : '응답대기'})
+          </Link>
+        </div>
+
+        <Link
+          to={`/companies/${company.id}/survey`}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+        >
+          설문조사 결과 보기 / 입력 <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
+      </div>
+
+      {/* 상단 기업 헤더 카드 */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {company.seq_no && (
+                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-xs font-mono font-bold">
+                  No.{company.seq_no}
+                </span>
+              )}
+              <h1 className="text-2xl font-bold text-slate-900">{company.name}</h1>
+              <span className={`px-2.5 py-0.5 rounded-full border text-xs font-semibold ${act.badge}`}>
+                {act.label}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 text-xs font-semibold">
+                {CATEGORY_LABELS[company.primary_category] || company.primary_category}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 pt-1">
+              <span className="inline-flex items-center gap-1"><Building2 className="w-3.5 h-3.5 text-slate-400" /> 사업자번호: <strong>{company.business_reg_no || '미확인'}</strong></span>
+              <span>대표자: <strong>{company.ceo_name || '미확인'}</strong></span>
+              <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-slate-400" /> {company.address || `${company.region_sido} ${company.region_sigungu}`}</span>
+              {company.company_phone && <span className="inline-flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> {company.company_phone}</span>}
+              {company.company_email && <span className="inline-flex items-center gap-1"><Mail className="w-3.5 h-3.5 text-slate-400" /> {company.company_email}</span>}
+              {company.website && (
+                <a href={company.website} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-600 hover:underline">
+                  <Globe className="w-3.5 h-3.5" /> 홈페이지 <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="text-right px-3 py-2 rounded-lg bg-slate-50 border">
+              <div className="text-[11px] text-slate-500">AI 슬립테크 적합도</div>
+              <div className="text-lg font-extrabold text-emerald-700">{company.sleeptech_relevance_score}점</div>
+            </div>
+            <div className="text-right px-3 py-2 rounded-lg bg-blue-50 border border-blue-200">
+              <div className="text-[11px] text-blue-600">해외실증 적합도</div>
+              <div className="text-lg font-extrabold text-blue-700">{company.global_fit_score}점</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">
+          {notice}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* 좌측 2컬럼: 기업 세부정보 & 심층 조사 + 발굴처별 기록 */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* 1) 기업 세무/기본 정보 & 슬립테크 심층 조사 */}
+          <form onSubmit={handleSaveBasic} className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h2 className="text-base font-bold text-slate-900">기업 기본·세무 정보 및 슬립테크 심층 조사</h2>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold"
+              >
+                <Save className="w-3.5 h-3.5" /> 세부정보 저장
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-600">기업명 (Q1)</label>
+                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">사업자등록번호 (Q1)</label>
+                <input value={form.business_reg_no} onChange={(e) => setForm({ ...form, business_reg_no: e.target.value })} placeholder="000-00-00000" className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">대표자</label>
+                <input value={form.ceo_name} onChange={(e) => setForm({ ...form, ceo_name: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">기업 규모</label>
+                <select value={form.company_size} onChange={(e) => setForm({ ...form, company_size: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg">
+                  {Object.entries(SIZE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">회사전화번호</label>
+                <input value={form.company_phone} onChange={(e) => setForm({ ...form, company_phone: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">회사 e-mail</label>
+                <input value={form.company_email} onChange={(e) => setForm({ ...form, company_email: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">본사 소재지(시/도) (Q1)</label>
+                <input value={form.region_sido} onChange={(e) => setForm({ ...form, region_sido: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">상세 주소</label>
+                <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="font-semibold text-slate-600">홈페이지 (Q1)</label>
+                <input value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">슬립테크 5대 분류 (주력 1순위, Q4)</label>
+                <select value={form.primary_category} onChange={(e) => setForm({ ...form, primary_category: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg">
+                  {Object.entries(CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">사업화 단계</label>
+                <select value={form.business_stage} onChange={(e) => setForm({ ...form, business_stage: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg">
+                  {Object.entries(STAGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="font-semibold text-slate-600">주요 기술 및 사업 특징</label>
+                <textarea rows={2} value={form.business_features} onChange={(e) => setForm({ ...form, business_features: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="font-semibold text-slate-600">핵심기술 (슬립테크 중점)</label>
+                <textarea rows={3} value={form.core_tech} onChange={(e) => setForm({ ...form, core_tech: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="font-semibold text-slate-600">생산제품 (슬립테크 중점)</label>
+                <textarea rows={3} value={form.main_products} onChange={(e) => setForm({ ...form, main_products: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">보유 인증·인허가</label>
+                <input value={form.certifications} onChange={(e) => setForm({ ...form, certifications: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600">진출 희망 국가·지역</label>
+                <input value={form.target_countries} onChange={(e) => setForm({ ...form, target_countries: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+              </div>
+            </div>
+          </form>
+
+          {/* 2) 발굴처별 기록 (Discovery Sources) */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h2 className="text-base font-bold text-slate-900">
+                발굴처별 기록 ({(company.discovery_sources || []).length}건)
+              </h2>
+              <span className="text-xs text-slate-500">중복 발굴 시 출처·근거가 자동 통합됩니다</span>
+            </div>
+
+            <div className="space-y-2.5">
+              {(company.discovery_sources || []).map((s, idx) => (
+                <div key={idx} className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded border text-xs font-bold ${
+                          CHANNEL_BADGE_STYLES[s.channel] || CHANNEL_BADGE_STYLES['기타']
+                        }`}
+                      >
+                        {s.channel}
+                      </span>
+                      <span className="text-sm font-bold text-slate-800">{s.label}</span>
+                    </div>
+                    {s.note && <p className="text-xs text-slate-600">{s.note}</p>}
+                  </div>
+                  {s.url && (
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline font-medium"
+                    >
+                      근거 링크 <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* 신규 발굴처 기록 추가 */}
+            <form onSubmit={handleAddSource} className="p-3.5 rounded-lg bg-blue-50/50 border border-blue-200/70 space-y-2">
+              <div className="text-xs font-bold text-brand-800">발굴처 기록 추가</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <select value={srcChannel} onChange={(e) => setSrcChannel(e.target.value)} className="px-2.5 py-2 border rounded-lg bg-white">
+                  <option value="협회">협회</option>
+                  <option value="박람회">박람회</option>
+                  <option value="KIPRIS 특허">KIPRIS 특허</option>
+                  <option value="NTIS R&D">NTIS R&D</option>
+                  <option value="보도/문헌">보도/문헌</option>
+                  <option value="홈페이지">홈페이지</option>
+                  <option value="기타">기타</option>
+                </select>
+                <input
+                  value={srcLabel}
+                  onChange={(e) => setSrcLabel(e.target.value)}
+                  placeholder="세부 발굴처 (예: KIMES 2026 부스)"
+                  className="sm:col-span-2 px-3 py-2 border rounded-lg bg-white"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <input
+                  value={srcUrl}
+                  onChange={(e) => setSrcUrl(e.target.value)}
+                  placeholder="근거 URL (선택)"
+                  className="px-3 py-2 border rounded-lg bg-white"
+                />
+                <input
+                  value={srcNote}
+                  onChange={(e) => setSrcNote(e.target.value)}
+                  placeholder="근거 요약 메모 (선택)"
+                  className="px-3 py-2 border rounded-lg bg-white"
+                />
+                <button type="submit" className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-brand-700 text-white font-semibold">
+                  <Plus className="w-3.5 h-3.5" /> 발굴처 추가
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        {/* 우측 1컬럼: 3) 설문조사 결과 연계 + AI/KIPRIS + 활동 검증 + 매칭 메모 */}
+        <div className="space-y-6">
+          {/* 3) 연결된 설문조사 결과 요약 카드 */}
+          <div className="bg-white rounded-xl border-2 border-blue-200 shadow-sm p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-brand-800 flex items-center gap-1.5">
+                <ClipboardCheck className="w-4 h-4 text-blue-600" /> 3. 연결된 설문조사 결과
+              </h2>
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                  surv?.status === 'SUBMITTED'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {surv?.status === 'SUBMITTED' ? '응답 완료' : '응답 대기'}
+              </span>
+            </div>
+
+            {surv?.response ? (
+              <div className="space-y-2 text-xs bg-slate-50 p-3 rounded-lg border">
+                <div>
+                  <span className="text-slate-500">지원사업 참여의향:</span>{' '}
+                  <strong className="text-blue-700">{surv.response.program_interest}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">주요 애로사항:</span>{' '}
+                  {(surv.response.pain_points || []).map((p) => PAIN_POINT_LABELS[p] || p).join(', ') || '-'}
+                </div>
+                <div>
+                  <span className="text-slate-500">희망 진출지역:</span>{' '}
+                  {(surv.response.target_regions || []).join(', ') || '-'}
+                </div>
+                <div>
+                  <span className="text-slate-500">필요 지원사항:</span>{' '}
+                  <p className="text-slate-700 mt-0.5">{surv.response.needed_supports || '-'}</p>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                아직 기업 응답이 접수되지 않았습니다. 아래 설문 링크를 전달하거나 설문결과 화면에서 대리 입력할 수 있습니다.
+              </p>
+            )}
+
+            {surv?.survey_url && (
+              <div className="flex items-center gap-1.5">
+                <input readOnly value={surv.survey_url} className="flex-1 px-2.5 py-1.5 rounded bg-slate-100 text-[11px] font-mono text-slate-600" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(surv.survey_url);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1800);
+                  }}
+                  className="p-1.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700"
+                  title="설문 링크 복사"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            )}
+
+            <Link
+              to={`/companies/${company.id}/survey`}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+            >
+              설문조사 결과 상세 보기 / 입력 <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          {/* AI 요약 & KIPRIS 실시간 특허 검증 */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-blue-800 flex items-center gap-1">
+                <Sparkles className="w-4 h-4" /> AI 요약 · KIPRIS 실시간 검증
+              </span>
+            </div>
+            <p className="text-xs text-slate-700 leading-relaxed bg-blue-50/50 p-3 rounded-lg border border-blue-100">
+              {company.ai_summary || 'AI 요약이 없습니다.'}
+            </p>
+            <div className="text-xs text-slate-600">
+              특허 실적: <strong>{company.patent_count}건</strong>
+              {company.patent_highlights && <div className="text-[11px] text-slate-500 mt-1">{company.patent_highlights}</div>}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={handleKiprisVerify}
+                className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap"
+              >
+                KIPRIS 특허
+              </button>
+              <button
+                type="button"
+                onClick={handleNtisVerify}
+                className="py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold whitespace-nowrap"
+              >
+                NTIS R&D
+              </button>
+              <button
+                type="button"
+                onClick={handleAiReanalyze}
+                className="py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold whitespace-nowrap"
+              >
+                AI 재분석
+              </button>
+            </div>
+          </div>
+
+          {/* 슬립테크 기업활동 여부 검증 체크리스트 */}
+          <div className="bg-white rounded-xl border border-emerald-200 shadow-sm p-5 space-y-3">
+            <div className="flex items-center gap-1.5 font-bold text-sm text-emerald-900">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              슬립테크 기업활동 여부 검증
+            </div>
+            <div className="space-y-1.5 text-xs">
+              {[
+                ['homepage_product', '홈페이지·제품 라인업 실재'],
+                ['patent_recent_3y', '최근 3년 슬립테크 특허 보유'],
+                ['rnd_recent_3y', '최근 3년 관련 R&D 실적'],
+                ['association_or_exhibition', '협회 회원사 / 전시박람회 참가'],
+                ['active_business_status', '현재 정상 영업 유지 확인'],
+              ].map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 p-2 rounded bg-slate-50 border cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean((checklist as any)[key])}
+                    onChange={(e) => setChecklist({ ...checklist, [key]: e.target.checked })}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            <select
+              value={verifyStatus}
+              onChange={(e) => setVerifyStatus(e.target.value)}
+              className="w-full px-3 py-2 border rounded-lg text-xs"
+            >
+              <option value="ACTIVE_SLEEPTECH">슬립테크 활동 확인 (적합)</option>
+              <option value="NEEDS_REVIEW">추가 확인 필요</option>
+              <option value="NON_SLEEPTECH">비슬립테크 (분석 대상 제외)</option>
+              <option value="INACTIVE">활동 중단·휴폐업 (제외)</option>
+            </select>
+            <textarea
+              rows={2}
+              value={evidenceNote}
+              onChange={(e) => setEvidenceNote(e.target.value)}
+              placeholder="검증 근거 메모"
+              className="w-full px-3 py-2 border rounded-lg text-xs"
+            />
+            <button
+              type="button"
+              onClick={handleVerifyActivity}
+              className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+            >
+              활동 여부 검증 저장
+            </button>
+          </div>
+
+          {/* 산·학·연·병 협력 메모 */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">산·학·연·병 · 국제협력 메모</h3>
+            <div className="space-y-2">
+              {company.matching_notes.map((n) => (
+                <div key={n.id} className="p-2.5 rounded-lg bg-slate-50 border text-xs">
+                  <div className="font-semibold text-slate-800">[{n.partner_type}] {n.title}</div>
+                  <p className="text-slate-600 mt-0.5">{n.content}</p>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={handleAddNote} className="space-y-2 text-xs">
+              <div className="flex gap-1.5">
+                <select value={notePartner} onChange={(e) => setNotePartner(e.target.value)} className="px-2 py-1.5 border rounded">
+                  <option value="GLOBAL">해외실증</option>
+                  <option value="HOSPITAL">병원</option>
+                  <option value="UNIV">대학</option>
+                  <option value="RESEARCH">연구기관</option>
+                  <option value="INDUSTRY">기업간협력</option>
+                </select>
+                <input value={noteTitle} onChange={(e) => setNoteTitle(e.target.value)} placeholder="협력 제목" className="flex-1 px-2.5 py-1.5 border rounded" />
+              </div>
+              <div className="flex gap-1.5">
+                <input value={noteContent} onChange={(e) => setNoteContent(e.target.value)} placeholder="세부 내용" className="flex-1 px-2.5 py-1.5 border rounded" />
+                <button type="submit" className="px-3 py-1.5 rounded bg-brand-700 text-white font-semibold">추가</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

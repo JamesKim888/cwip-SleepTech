@@ -1,0 +1,76 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.core.config import get_settings
+from app.core.database import Base, SessionLocal, engine
+from app.routers import admin, analytics, auth, companies, discovery, exports, surveys
+from app.seed import seed_initial_data
+
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed_initial_data(db)
+    finally:
+        db.close()
+    yield
+
+
+app = FastAPI(
+    title=settings.app_name,
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(auth.router)
+app.include_router(companies.router)
+app.include_router(discovery.router)
+app.include_router(surveys.router)
+app.include_router(analytics.router)
+app.include_router(exports.router)
+app.include_router(admin.router)
+
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "service": settings.app_name,
+        "public_base_url": settings.public_base_url,
+        "host": settings.app_host,
+        "port": settings.app_port,
+    }
+
+
+# 로컬/단일서버 실행 시 빌드된 frontend/dist를 7000 포트에서 함께 서빙 (Docker Nginx 배포 시에는 미사용)
+_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if _FRONTEND_DIST.is_dir():
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        target = _FRONTEND_DIST / full_path
+        if full_path and target.is_file():
+            return FileResponse(str(target))
+        return FileResponse(str(_FRONTEND_DIST / "index.html"))
+

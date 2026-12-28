@@ -1,0 +1,184 @@
+from collections import Counter
+from datetime import datetime
+from io import BytesIO
+
+from docx import Document
+from docx.shared import Pt, RGBColor
+from sqlalchemy.orm import Session
+
+from app.models.entities import Company, SurveyInvitation
+from app.services.scoring_service import (
+    ACTIVITY_LABELS,
+    CATEGORY_LABELS,
+    PAIN_POINT_LABELS,
+    SIZE_LABELS,
+    STAGE_LABELS,
+)
+
+
+def _add_styled_table(doc: Document, headers: list[str], rows: list[list[str]]) -> None:
+    table = doc.add_table(rows=1, cols=len(headers))
+    table.style = "Table Grid"
+    hdr_cells = table.rows[0].cells
+    for i, text in enumerate(headers):
+        hdr_cells[i].text = text
+        for p in hdr_cells[i].paragraphs:
+            for run in p.runs:
+                run.bold = True
+                run.font.size = Pt(9.5)
+    for r in rows:
+        cells = table.add_row().cells
+        for i, val in enumerate(r):
+            cells[i].text = str(val)
+            for p in cells[i].paragraphs:
+                for run in p.runs:
+                    run.font.size = Pt(9)
+
+
+def generate_analysis_report_docx(db: Session) -> bytes:
+    """과업지시서 IV. 성과품 규격: 설문조사 결과 및 산업현황 분석 보고서 초안(.docx, HWP 호환)."""
+    companies = db.query(Company).order_by(Company.global_fit_score.desc()).all()
+    invitations = db.query(SurveyInvitation).all()
+    submitted = [i for i in invitations if i.status == "SUBMITTED" and i.response is not None]
+
+    active_companies = [c for c in companies if c.activity_status == "ACTIVE_SLEEPTECH"]
+    excluded_companies = [c for c in companies if c.activity_status in ("NON_SLEEPTECH", "INACTIVE")]
+    review_companies = [c for c in companies if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
+    global_top = [c for c in active_companies if c.global_fit_score >= 65][:10]
+
+    doc = Document()
+
+    title = doc.add_heading("슬립테크 연관 기업 및 산업 현황조사 분석 보고서 (초안)", level=0)
+    for run in title.runs:
+        run.font.color.rgb = RGBColor(0x1E, 0x3A, 0x5F)
+
+    meta = doc.add_paragraph(
+        f"발주기관: 창원산업진흥원  |  생성일시: {datetime.now().strftime('%Y-%m-%d %H:%M')}  |  "
+        "비고: 본 문서는 한글(HWP)에서 바로 열어 최종 편집할 수 있도록 구조화되었습니다."
+    )
+    meta.runs[0].font.size = Pt(9.5)
+
+    # 1. 기업 발굴 및 슬립테크 활동 여부 검증 요약
+    doc.add_heading("1. 기업 발굴 및 슬립테크 기업활동 검증 결과", level=1)
+    doc.add_paragraph(
+        f"홈페이지, 특허(KIPRIS), 국가R&D(NTIS), 협회 회원사, 전시박람회 등 다중 소스를 통해 "
+        f"총 {len(companies)}개 기업을 확보하였으며, AI 자동 분석 및 연구원 검증 결과 "
+        f"실제 슬립테크 기업활동을 영위하는 적합 기업은 {len(active_companies)}개사"
+        f"({round(len(active_companies)/max(1,len(companies))*100, 1)}%)로 확인되었습니다."
+    )
+    _add_styled_table(
+        doc,
+        ["검증 단계", "기업 수", "비율(%)", "비고"],
+        [
+            ["총 확보·등록 기업", f"{len(companies)}개사", "100.0%", "멀티소스 발굴 + 기존 DB"],
+            ["슬립테크 활동 확인(적합)", f"{len(active_companies)}개사", f"{round(len(active_companies)/max(1,len(companies))*100,1)}%", "최종 분석 대상 모수"],
+            ["추가 확인·미검증", f"{len(review_companies)}개사", f"{round(len(review_companies)/max(1,len(companies))*100,1)}%", "후속 확인 진행"],
+            ["비슬립테크·활동중단(제외)", f"{len(excluded_companies)}개사", f"{round(len(excluded_companies)/max(1,len(companies))*100,1)}%", "단순유통·사업중단 등 제외"],
+        ],
+    )
+
+    # 2. 산업 분야 및 사업화 단계 분포
+    doc.add_heading("2. 국내 슬립테크 산업 생태계 분포 (활동 확인 기업 기준)", level=1)
+    cat_counter = Counter(c.primary_category for c in active_companies)
+    cat_rows = [
+        [
+            CATEGORY_LABELS.get(code, code),
+            f"{cat_counter.get(code, 0)}개사",
+            f"{round(cat_counter.get(code, 0)/max(1, len(active_companies))*100, 1)}%",
+        ]
+        for code in CATEGORY_LABELS
+    ]
+    _add_styled_table(doc, ["슬립테크 세부 분야", "기업 수", "비중(%)"], cat_rows)
+
+    doc.add_paragraph("")
+    stage_counter = Counter(c.business_stage for c in active_companies)
+    size_counter = Counter(c.company_size for c in active_companies)
+    stage_rows = [
+        [STAGE_LABELS.get(code, code), f"{stage_counter.get(code, 0)}개사"]
+        for code in STAGE_LABELS
+    ]
+    _add_styled_table(doc, ["사업화 단계", "기업 수"], stage_rows)
+
+    doc.add_paragraph(
+        "기업 규모별 분포: "
+        + ", ".join(f"{SIZE_LABELS.get(k, k)} {v}개사" for k, v in size_counter.items())
+    )
+
+    # 3. 기업 수요조사 및 애로사항 분석
+    doc.add_heading("3. 기업 대상 수요조사 및 애로사항 분석", level=1)
+    doc.add_paragraph(
+        f"총 발송 {len(invitations)}개사 중 {len(submitted)}개사가 응답을 완료하였습니다 "
+        f"(응답률 {round(len(submitted)/max(1,len(invitations))*100, 1)}%)."
+    )
+    pain_counter: Counter = Counter()
+    region_counter: Counter = Counter()
+    demand_counter: Counter = Counter()
+    interest_counter: Counter = Counter()
+    for inv in submitted:
+        r = inv.response
+        for p in (r.pain_points or []):
+            pain_counter[p] += 1
+        for reg in (r.target_regions or []):
+            region_counter[reg] += 1
+        for d in (r.global_demands or []):
+            demand_counter[d] += 1
+        interest_counter[r.program_interest] += 1
+
+    pain_rows = [
+        [PAIN_POINT_LABELS.get(k, k), f"{cnt}건", f"{round(cnt/max(1,len(submitted))*100, 1)}%"]
+        for k, cnt in pain_counter.most_common()
+    ] or [["응답 데이터 없음", "0건", "0.0%"]]
+    _add_styled_table(doc, ["주요 애로사항 항목", "응답 수", "응답기업 대비 비중"], pain_rows)
+
+    doc.add_paragraph("")
+    demand_rows = [
+        [k, f"{cnt}건"] for k, cnt in demand_counter.most_common()
+    ] or [["응답 데이터 없음", "0건"]]
+    _add_styled_table(doc, ["국제협력·해외진출 지원 수요", "응답 수"], demand_rows)
+
+    doc.add_paragraph(
+        "진출 희망 주요 국가·지역: "
+        + (", ".join(f"{k}({v}건)" for k, v in region_counter.most_common(6)) or "집계 중")
+    )
+    doc.add_paragraph(
+        f"AI 기반 슬립테크 국제협력 실증 확산 지원사업 참여 의향: "
+        f"높음(HIGH) {interest_counter.get('HIGH', 0)}개사, "
+        f"보통(MEDIUM) {interest_counter.get('MEDIUM', 0)}개사, "
+        f"낮음(LOW) {interest_counter.get('LOW', 0)}개사"
+    )
+
+    # 4. 국제협력·해외실증 우선 연계 후보기업
+    doc.add_heading("4. 국제협력 및 해외실증 확산 지원사업 우선 연계 후보기업", level=1)
+    top_rows = [
+        [
+            str(idx),
+            c.name,
+            CATEGORY_LABELS.get(c.primary_category, c.primary_category),
+            STAGE_LABELS.get(c.business_stage, c.business_stage),
+            f"{c.global_fit_score}점",
+            c.certifications or "-",
+            c.target_countries or "-",
+        ]
+        for idx, c in enumerate(global_top, start=1)
+    ] or [["-", "후보기업 없음", "-", "-", "-", "-", "-"]]
+    _add_styled_table(
+        doc,
+        ["순위", "기업명", "세부분야", "사업화단계", "적합도", "보유인증", "희망국가"],
+        top_rows,
+    )
+
+    # 5. 정책 시사점 및 추진방향 제언
+    doc.add_heading("5. 정책적 시사점 및 향후 지원과제 제언", level=1)
+    top_pain = PAIN_POINT_LABELS.get(pain_counter.most_common(1)[0][0], "인증·인허가 및 임상실증") if pain_counter else "인증·인허가 및 임상실증"
+    suggestions = [
+        f"1) 최다 애로사항인 '{top_pain}' 해소를 위한 국내외 인허가(식약처·FDA·CE) 및 병원 연계 임상·실증 패키지 지원",
+        "2) AI 수면 분석 및 웨어러블·센서 기업을 중심으로 수면 데이터 표준화 및 공동 실증 테스트베드 구축",
+        "3) 해외 진출 의향이 높은 유망 기업(적합도 65점 이상)을 우선 선발하여 해외 파트너 매칭 및 현지 실증(PoC) 연계",
+        "4) 창원·경남 지역 제조·바이오 기업과 수도권 AI·디지털헬스케어 기업 간 산·학·연·병 융합 컨소시엄 활성화",
+    ]
+    for s in suggestions:
+        doc.add_paragraph(s)
+
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
