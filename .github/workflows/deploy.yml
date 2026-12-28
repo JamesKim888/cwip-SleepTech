@@ -88,19 +88,19 @@ jobs:
 
             cd ~/cwip-SleepTech/backend
 
-            # 가상환경 생성 시도 (python3-venv 미설치 환경이면 user pip 폴백)
-            if [ ! -x .venv/bin/python ]; then
-              python3 -m venv .venv 2>/dev/null || true
+            # uv 설치 (sudo 없이 user 공간에 Python 3.12 + venv 자동 관리)
+            if ! command -v uv >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/uv" ]; then
+              curl -LsSf https://astral.sh/uv/install.sh | sh
             fi
+            export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
-            if [ -x .venv/bin/pip ]; then
-              .venv/bin/pip install --upgrade pip -q || true
-              .venv/bin/pip install -r requirements.txt -q
-              UVICORN_BIN="$(pwd)/.venv/bin/uvicorn"
-            else
-              python3 -m pip install --user -r requirements.txt -q
-              UVICORN_BIN="$(python3 -m site --user-base)/bin/uvicorn"
+            # 불완전한 기존 .venv 정리 후 Python 3.12 가상환경 생성 및 패키지 설치
+            if [ ! -x .venv/bin/uvicorn ]; then
+              rm -rf .venv
+              uv venv --python 3.12 .venv
             fi
+            uv pip install --python .venv/bin/python -r requirements.txt -q
+            UVICORN_BIN="$(pwd)/.venv/bin/uvicorn"
 
             # 기존 프로세스 종료
             if [ -f ~/cwip-SleepTech/server.pid ]; then
