@@ -4,9 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
-  ClipboardCheck,
   Download,
-  FileText,
   Loader2,
   Plus,
   RefreshCw,
@@ -665,27 +663,26 @@ export default function CompaniesPage() {
       {/* 기업 리스트 테이블 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1040px] text-xs text-left border-collapse">
+          <table className="w-full min-w-[900px] text-xs text-left border-collapse">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
                 <th className="px-2.5 py-3 w-11 text-center whitespace-nowrap">연번</th>
                 <th className="px-3 py-3 whitespace-nowrap">기업명 / 대표자 · 사업자번호</th>
                 <th className="px-2.5 py-3 w-16 whitespace-nowrap">소재지</th>
-                <th className="px-3 py-3 min-w-[200px] whitespace-nowrap">전체주소</th>
+                <th className="px-3 py-3 min-w-[220px] whitespace-nowrap">전체주소</th>
                 <th className="px-3 py-3 whitespace-nowrap">슬립테크 분류 / 특징</th>
-                <th className="px-2.5 py-3 w-[124px] whitespace-nowrap">발굴처</th>
-                <th className="px-2.5 py-3 w-[108px] whitespace-nowrap">활동 / 설문</th>
-                <th className="px-2.5 py-3 w-[154px] text-center whitespace-nowrap">연결 이동</th>
+                <th className="px-2.5 py-3 w-[132px] whitespace-nowrap">발굴처</th>
+                <th className="px-2.5 py-3 w-[112px] whitespace-nowrap">활동 / 설문</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="p-10 text-center text-slate-400">기업 리스트를 불러오는 중...</td>
+                  <td colSpan={7} className="p-10 text-center text-slate-400">기업 리스트를 불러오는 중...</td>
                 </tr>
               ) : pagedCompanies.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-10 text-center text-slate-400">조건에 해당하는 기업이 없습니다.</td>
+                  <td colSpan={7} className="p-10 text-center text-slate-400">조건에 해당하는 기업이 없습니다.</td>
                 </tr>
               ) : (
                 pagedCompanies.map((c) => {
@@ -782,26 +779,6 @@ export default function CompaniesPage() {
                               ? '설문 대기'
                               : '미발급'}
                           </span>
-                        </div>
-                      </td>
-                      <td className="px-2.5 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-center gap-1">
-                          <Link
-                            to={`/companies/${c.id}`}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-brand-700 hover:bg-brand-800 text-white font-semibold text-[11px] whitespace-nowrap shrink-0"
-                          >
-                            <FileText className="w-3 h-3 shrink-0" /> 세부정보
-                          </Link>
-                          <Link
-                            to={`/companies/${c.id}/survey`}
-                            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md font-semibold text-[11px] border whitespace-nowrap shrink-0 ${
-                              surv?.status === 'SUBMITTED'
-                                ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
-                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <ClipboardCheck className="w-3 h-3 shrink-0" /> 설문결과
-                          </Link>
                         </div>
                       </td>
                     </tr>

@@ -17,6 +17,7 @@ import {
   Mail,
   MapPin,
   Phone,
+  PhoneCall,
   Plus,
   Save,
   Sparkles,
@@ -36,6 +37,29 @@ import {
 } from '../types';
 
 const DEFAULT_FIN_YEARS = [2023, 2024, 2025];
+
+const QUICK_MEMO_CHIPS = [
+  '담당자 통화 완료 (메일 접수 확인)',
+  '부재중 (재통화 필요)',
+  '이메일 주소 변경·재발송 요청',
+  '이번 주 내 설문 참여 예정',
+  '담당자 부서 전달 완료',
+  '참여 보류/거절',
+];
+
+function fmtShortDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString('ko-KR', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
 
 function buildEditableFinancialRows(records?: FinancialYearRecord[]): FinancialYearRecord[] {
   const byYear = new Map<number, FinancialYearRecord>();
@@ -87,6 +111,10 @@ export default function CompanyDetailPage() {
   // 세부정보 편집 폼
   const [form, setForm] = useState<any>({});
   const [finRows, setFinRows] = useState<FinancialYearRecord[]>(buildEditableFinancialRows());
+  // 설문진행 · 통화내용 메모 (설문진행 관리 화면과 양방향 동기화)
+  const [progPhoneCalled, setProgPhoneCalled] = useState(false);
+  const [progReceiptConfirmed, setProgReceiptConfirmed] = useState(false);
+  const [progMemo, setProgMemo] = useState('');
   // 활동 검증 상태
   const [verifyStatus, setVerifyStatus] = useState('ACTIVE_SLEEPTECH');
   const [checklist, setChecklist] = useState<EvidenceChecklist>(DEFAULT_CHECKLIST);
@@ -137,6 +165,9 @@ export default function CompanyDetailPage() {
       international_interest: c.international_interest || 'MEDIUM',
     });
     setFinRows(buildEditableFinancialRows(c.financial_history));
+    setProgPhoneCalled(Boolean(c.survey_summary?.phone_called));
+    setProgReceiptConfirmed(Boolean(c.survey_summary?.receipt_confirmed));
+    setProgMemo(c.survey_summary?.progress_memo || '');
     setVerifyStatus(c.activity_status);
     setChecklist({ ...DEFAULT_CHECKLIST, ...(c.evidence_checklist || {}) });
     setEvidenceNote(c.activity_evidence_note || '');
@@ -202,6 +233,37 @@ export default function CompanyDetailPage() {
     ]);
   };
 
+  const saveSurveyProgressMemo = async (silent = false) => {
+    if (!company) return;
+    let invId = company.survey_summary?.invitation_id;
+    if (!invId) {
+      const ensured = await api.post(`/api/companies/${company.id}/ensure-survey`);
+      invId = ensured.data?.survey_summary?.invitation_id;
+    }
+    if (!invId) return;
+    await api.patch(`/api/surveys/invitations/${invId}/progress`, {
+      phone_called: progPhoneCalled,
+      receipt_confirmed: progReceiptConfirmed,
+      progress_memo: progMemo,
+    });
+    if (!silent) {
+      const refreshed = await api.get(`/api/companies/${id}`);
+      syncState(refreshed.data);
+      setNotice('설문진행 상태 및 통화내용 · 진행내용 메모가 저장되었습니다.');
+    }
+  };
+
+  const appendProgressQuickChip = (chip: string) => {
+    const stamp = new Date().toLocaleString('ko-KR', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const line = `[${stamp}] ${chip}`;
+    setProgMemo((prev) => (prev.trim() ? `${prev.trim()}\n${line}` : line));
+  };
+
   const handleSaveBasic = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedHistory = finRows
@@ -226,9 +288,11 @@ export default function CompanyDetailPage() {
       revenue_krw_million: parseOptionalInt(form.revenue_krw_million),
       financial_history: cleanedHistory,
     };
-    const res = await api.patch(`/api/companies/${id}`, payload);
-    syncState(res.data);
-    setNotice('기업 기본·세무·3개년 재무 및 전체주소 정보가 저장되었습니다.');
+    await api.patch(`/api/companies/${id}`, payload);
+    await saveSurveyProgressMemo(true);
+    const refreshed = await api.get(`/api/companies/${id}`);
+    syncState(refreshed.data);
+    setNotice('기업 기본·세무·통화메모·3개년 재무 및 전체주소 정보가 저장되었습니다.');
   };
 
   const handleEnrichAddressSingle = async () => {
@@ -647,6 +711,117 @@ export default function CompanyDetailPage() {
                     </button>
                   </div>
                   <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="예: 충청남도 천안시 서북구 성거읍 정자1길 10" className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                </div>
+              </div>
+
+              {/* 설문진행 · 통화내용 · 진행내용 메모 (설문진행 관리 화면과 연동) */}
+              <div className="sm:col-span-2 p-4 rounded-xl bg-amber-50/40 border border-amber-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <PhoneCall className="w-4 h-4 text-amber-600" />
+                    설문진행 · 통화내용 · 진행내용 메모
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {surv?.progress_updated_at && (
+                      <span className="text-[11px] text-slate-400">
+                        최근 수정: {surv.progress_updated_by} ({fmtShortDate(surv.progress_updated_at)})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={async () => {
+                        setBusyAction('prog_memo');
+                        try {
+                          await saveSurveyProgressMemo(false);
+                        } finally {
+                          setBusyAction(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-50"
+                    >
+                      {busyAction === 'prog_memo' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                      메모 저장
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4단계 진행 스텝 */}
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-1.5">
+                  {[
+                    { label: '1. 메일발송', done: surv?.email_status === 'SENT', cls: 'bg-blue-600 text-white' },
+                    { label: '2. 전화통화', done: progPhoneCalled, cls: 'bg-amber-500 text-white' },
+                    { label: '3. 접수확인', done: progReceiptConfirmed, cls: 'bg-purple-600 text-white' },
+                    { label: '4. 설문완료', done: surv?.status === 'SUBMITTED', cls: 'bg-emerald-600 text-white' },
+                  ].map((s, idx) => (
+                    <div key={s.label} className="flex items-center gap-1.5">
+                      <span
+                        className={`px-2.5 py-1 rounded-full font-bold whitespace-nowrap ${
+                          s.done ? s.cls : 'bg-slate-50 border border-slate-200 text-slate-400'
+                        }`}
+                      >
+                        {s.label}
+                      </span>
+                      {idx < 3 && <ArrowRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 전화통화 완료 / 담당자 접수확인 체크 */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-amber-200 bg-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={progPhoneCalled}
+                      onChange={(e) => setProgPhoneCalled(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 accent-amber-500"
+                    />
+                    <div>
+                      <div className="font-bold text-slate-900">전화통화 완료</div>
+                      <div className="text-[11px] text-slate-500">담당자 또는 대표번호 통화 여부</div>
+                    </div>
+                  </label>
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-purple-200 bg-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={progReceiptConfirmed}
+                      onChange={(e) => setProgReceiptConfirmed(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 accent-purple-600"
+                    />
+                    <div>
+                      <div className="font-bold text-slate-900">담당자 접수확인</div>
+                      <div className="text-[11px] text-slate-500">설문 메일 수신·담당자 전달 확인</div>
+                    </div>
+                  </label>
+                </div>
+
+                {/* 빠른 통화결과 추가 칩 */}
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-slate-600">빠른 통화결과 추가 (클릭 시 시간과 함께 입력)</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_MEMO_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => appendProgressQuickChip(chip)}
+                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-800 text-slate-700 font-medium transition-colors"
+                      >
+                        + {chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 통화내용 · 진행내용 메모 입력창 */}
+                <div>
+                  <label className="font-bold text-slate-800">통화내용 · 진행내용 메모</label>
+                  <textarea
+                    rows={4}
+                    value={progMemo}
+                    onChange={(e) => setProgMemo(e.target.value)}
+                    placeholder="예: [12-30 14:20] 마케팅팀 김과장 통화, 설문 메일 정상 수신 확인. 이번 주 금요일까지 응답 예정."
+                    className="w-full mt-1 px-3 py-2 border border-slate-300 rounded-lg bg-white leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
                 </div>
               </div>
 

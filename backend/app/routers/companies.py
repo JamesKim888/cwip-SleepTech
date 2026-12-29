@@ -79,6 +79,12 @@ def _serialize_company(company: Company, mask_pii: bool = False) -> CompanyOut:
             survey_url=f"{settings.public_base_url.rstrip('/')}/s/{latest.token}",
             status=latest.status,
             submitted_at=latest.submitted_at,
+            email_status=latest.email_status or "NOT_SENT",
+            phone_called=bool(latest.phone_called),
+            receipt_confirmed=bool(latest.receipt_confirmed),
+            progress_memo=latest.progress_memo or "",
+            progress_updated_by=latest.progress_updated_by or "",
+            progress_updated_at=latest.progress_updated_at,
             response=resp_dict,
         )
     return out

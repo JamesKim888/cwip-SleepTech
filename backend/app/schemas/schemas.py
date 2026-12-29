@@ -238,6 +238,12 @@ class CompanySurveySummary(BaseModel):
     survey_url: str = ""
     status: str = "NONE"  # NONE | PENDING | IN_PROGRESS | SUBMITTED
     submitted_at: datetime | None = None
+    email_status: str = "NOT_SENT"
+    phone_called: bool = False
+    receipt_confirmed: bool = False
+    progress_memo: str = ""
+    progress_updated_by: str = ""
+    progress_updated_at: datetime | None = None
     response: dict[str, Any] | None = None
 
 

@@ -99,6 +99,12 @@ export interface CompanySurveySummary {
   survey_url: string;
   status: 'NONE' | 'PENDING' | 'IN_PROGRESS' | 'SUBMITTED';
   submitted_at: string | null;
+  email_status?: string;
+  phone_called?: boolean;
+  receipt_confirmed?: boolean;
+  progress_memo?: string;
+  progress_updated_by?: string;
+  progress_updated_at?: string | null;
   response: SurveyResponseData | null;
 }
 
