@@ -130,14 +130,14 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
           <h2 className="text-base font-bold text-slate-900 mb-3">슬립테크 세부 분야별 분포</h2>
-          <div className="h-72">
+          <div className="h-80">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={by_category} margin={{ top: 10, right: 16, left: -10, bottom: 20 }}>
+              <BarChart data={by_category} margin={{ top: 8, right: 16, left: -10, bottom: 52 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} interval={0} angle={-15} textAnchor="end" />
+                <XAxis dataKey="label" tick={{ fontSize: 10.5 }} interval={0} angle={-18} textAnchor="end" height={60} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Legend verticalAlign="top" height={30} wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="active_count" name="활동확인(적합)" fill="#2563eb" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="total_count" name="전체 등록" fill="#94a3b8" radius={[4, 4, 0, 0]} />
               </BarChart>
