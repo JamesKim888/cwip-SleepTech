@@ -403,6 +403,40 @@ def submit_proxy_response(
     return _to_response_out(resp, mask_pii=False)
 
 
+@router.delete("/api/surveys/invitations/{invitation_id}/response")
+def delete_single_survey_response(
+    invitation_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN")),
+):
+    """개별 기업의 테스트/오류 설문 응답 삭제 후 응답 대기(PENDING) 상태로 복원."""
+    inv = (
+        db.query(SurveyInvitation)
+        .options(selectinload(SurveyInvitation.company), selectinload(SurveyInvitation.response))
+        .filter(SurveyInvitation.id == invitation_id)
+        .first()
+    )
+    if not inv:
+        raise HTTPException(status_code=404, detail="초대 내역을 찾을 수 없습니다.")
+    cname = inv.company.name if inv.company else str(inv.company_id)
+    if inv.response:
+        db.delete(inv.response)
+    inv.status = "PENDING"
+    inv.submitted_at = None
+    db.commit()
+    record_audit(
+        db,
+        current_user,
+        "SURVEY_RESPONSE_DELETE",
+        "SurveyInvitation",
+        str(inv.id),
+        f"개별 설문 응답 삭제: {cname}",
+        request,
+    )
+    return {"status": "ok", "message": f"{cname} 설문 응답이 삭제되었습니다."}
+
+
 # --- 외부 기업 공개 응답 엔드포인트 (로그인 불필요) ---
 @router.get("/api/public/survey-companies")
 def list_public_company_names(db: Session = Depends(get_db)):

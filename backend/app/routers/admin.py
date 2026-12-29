@@ -12,7 +12,7 @@ from app.core.security_guard import (
     send_security_alert,
     unlock_login_key,
 )
-from app.models.entities import AuditLog, TaxonomyCode, User
+from app.models.entities import AuditLog, SurveyInvitation, SurveyResponse, TaxonomyCode, User
 from app.schemas.schemas import (
     AdminResetPasswordRequest,
     AuditLogOut,
@@ -215,6 +215,49 @@ def unlock_brute_force(
     record_audit(db, current_user, "SECURITY_UNLOCK", "Auth", key, f"잠금 수동 해제 ({'성공' if unlocked else '없음'})", request)
     send_security_alert("로그인 잠금 수동 해제", f"관리자={current_user.email} / 대상={key} / IP={get_client_ip(request)}", "INFO")
     return {"status": "ok", "unlocked": unlocked}
+
+
+@router.post("/surveys/reset-all")
+def reset_all_survey_responses(
+    confirm_text: str = Body(..., embed=True),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN")),
+):
+    """정식 설문 실시 전 기존 테스트/샘플 설문 응답 전체 삭제 및 초대 상태 PENDING 초기화 (기업 마스터 DB 유지)."""
+    if confirm_text.strip() != "초기화":
+        raise HTTPException(status_code=400, detail="확인 문구('초기화')를 정확히 입력해 주세요.")
+
+    deleted_responses = db.query(SurveyResponse).delete(synchronize_session=False)
+    invs = db.query(SurveyInvitation).all()
+    reset_invs = 0
+    for inv in invs:
+        if inv.status != "PENDING" or inv.submitted_at is not None:
+            inv.status = "PENDING"
+            inv.submitted_at = None
+            reset_invs += 1
+    db.commit()
+
+    record_audit(
+        db,
+        current_user,
+        "SURVEY_RESET_ALL",
+        "SurveyResponse",
+        "ALL",
+        f"설문 응답 전체 삭제 ({deleted_responses}건) 및 초대 {reset_invs}건 PENDING 초기화",
+        request,
+    )
+    send_security_alert(
+        "설문 응답 전체 초기화",
+        f"관리자={current_user.email} / 삭제={deleted_responses}건 / IP={get_client_ip(request)}",
+        "WARN",
+    )
+    return {
+        "status": "ok",
+        "deleted_responses": deleted_responses,
+        "reset_invitations": reset_invs,
+        "message": f"등록된 설문 결과 {deleted_responses}건을 모두 삭제하고 전체 기업을 응답 대기 상태로 초기화했습니다.",
+    }
 
 
 @router.get("/system-config")

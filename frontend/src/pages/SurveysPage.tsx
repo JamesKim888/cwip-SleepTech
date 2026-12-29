@@ -10,11 +10,12 @@ import {
   FileText,
   Search,
   Send,
+  Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import SurveyResultView from '../components/SurveyResultView';
-import { Company, Survey, SurveyInvitation } from '../types';
+import { Company, Survey, SurveyInvitation, User } from '../types';
 
 export default function SurveysPage() {
   const [surveys, setSurveys] = useState<Survey[]>([]);
@@ -29,13 +30,23 @@ export default function SurveysPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [interestFilter, setInterestFilter] = useState('');
   const [previewInv, setPreviewInv] = useState<SurveyInvitation | null>(null);
+  const [me, setMe] = useState<User | null>(null);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetErr, setResetErr] = useState('');
 
   const openSurveyUrl = `${window.location.origin}/survey`;
 
   const loadSurveys = async () => {
-    const [sRes, cRes] = await Promise.all([api.get('/api/surveys'), api.get('/api/companies')]);
+    const [sRes, cRes, meRes] = await Promise.all([
+      api.get('/api/surveys'),
+      api.get('/api/companies'),
+      api.get<User>('/api/auth/me').catch(() => ({ data: null })),
+    ]);
     setSurveys(sRes.data);
     setCompanies(cRes.data);
+    if (meRes.data) setMe(meRes.data);
     if (!activeSurveyId && sRes.data.length > 0) {
       setActiveSurveyId(sRes.data[0].id);
     }
@@ -65,6 +76,31 @@ export default function SurveysPage() {
     setInvitations(res.data);
     setNotice('전체 대상 기업에 고유 설문 링크가 발급되었습니다.');
     await loadSurveys();
+  };
+
+  const handleResetAllResponses = async () => {
+    setResetErr('');
+    setResetBusy(true);
+    try {
+      const res = await api.post('/api/admin/surveys/reset-all', { confirm_text: resetConfirmText });
+      setNotice(res.data.message || '모든 설문 결과가 초기화되었습니다.');
+      setResetModalOpen(false);
+      setResetConfirmText('');
+      await loadSurveys();
+      if (activeSurveyId) await loadInvitations(activeSurveyId);
+    } catch (err: any) {
+      setResetErr(err.response?.data?.detail || '초기화에 실패했습니다.');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleDeleteSingleResponse = async (inv: SurveyInvitation) => {
+    if (!window.confirm(`'${inv.company_name}'의 설문 응답 결과를 삭제하시겠습니까?`)) return;
+    await api.delete(`/api/surveys/invitations/${inv.id}/response`);
+    setNotice(`'${inv.company_name}' 설문 응답이 삭제되어 응답 대기 상태로 변경되었습니다.`);
+    await loadSurveys();
+    if (activeSurveyId) await loadInvitations(activeSurveyId);
   };
 
   const copyText = (key: string, text: string) => {
@@ -121,6 +157,18 @@ export default function SurveysPage() {
           >
             <Send className="w-3.5 h-3.5" /> 미발급 기업 일괄 발급
           </button>
+          {me?.role === 'ADMIN' && submittedCount > 0 && (
+            <button
+              onClick={() => {
+                setResetErr('');
+                setResetConfirmText('');
+                setResetModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> 설문결과 전체 초기화
+            </button>
+          )}
         </div>
       </div>
 
@@ -262,6 +310,15 @@ export default function SurveysPage() {
                             <Eye className="w-3 h-3 shrink-0" /> 빠른조회
                           </button>
                         )}
+                        {inv.response && me?.role === 'ADMIN' && (
+                          <button
+                            onClick={() => handleDeleteSingleResponse(inv)}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold whitespace-nowrap shrink-0"
+                            title="개별 설문 응답 삭제"
+                          >
+                            <Trash2 className="w-3 h-3 shrink-0" /> 삭제
+                          </button>
+                        )}
                         <Link
                           to={`/companies/${inv.company_id}/survey`}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-brand-700 hover:bg-brand-800 text-white font-semibold whitespace-nowrap shrink-0"
@@ -299,6 +356,57 @@ export default function SurveysPage() {
           </table>
         </div>
       </div>
+
+      {/* 설문결과 전체 초기화 확인 모달 (ADMIN 전용) */}
+      {resetModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-rose-700 flex items-center gap-1.5">
+                <Trash2 className="w-5 h-5" /> 등록된 설문결과 전체 삭제 (초기화)
+              </h2>
+              <button onClick={() => setResetModalOpen(false)} className="p-1 rounded hover:bg-slate-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              현재 등록된 <strong className="text-rose-700">{submittedCount}개사</strong>의 설문 응답 결과를 모두 삭제하고,
+              전체 {invitations.length}개사를 <strong>응답 대기(PENDING)</strong> 상태로 초기화합니다.
+              <br />
+              <span className="text-slate-500">※ 기업 마스터 DB(270개사)와 기업별 고유 설문 링크는 그대로 유지됩니다.</span>
+            </p>
+            {resetErr && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{resetErr}</div>
+            )}
+            <div className="space-y-1.5 text-xs">
+              <label className="font-semibold text-slate-700">
+                계속 진행하려면 아래 칸에 <strong className="text-rose-700">초기화</strong> 를 입력해 주세요.
+              </label>
+              <input
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="초기화"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1 text-xs">
+              <button
+                onClick={() => setResetModalOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 font-semibold text-slate-700"
+              >
+                취소
+              </button>
+              <button
+                onClick={handleResetAllResponses}
+                disabled={resetBusy || resetConfirmText.trim() !== '초기화'}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-40"
+              >
+                {resetBusy ? '초기화 중...' : '전체 설문결과 삭제'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 기업별 Q1~Q19 설문결과 빠른 조회 모달 */}
       {previewInv && previewInv.response && (

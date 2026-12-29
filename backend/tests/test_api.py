@@ -40,7 +40,7 @@ def test_full_sleeptech_workflow():
         assert first_c["name"] == "세라젬"
         assert all("(주)" not in c["name"] and "주식회사" not in c["name"] and "㈜" not in c["name"] for c in companies.json())
         assert len(first_c["discovery_sources"]) >= 2
-        assert first_c["survey_summary"]["status"] == "SUBMITTED"
+        assert first_c["survey_summary"]["status"] == "PENDING"
 
         # 공용 설문 기업명 한글(가나다순) 정렬 확인
         pub_names = [x["name"] for x in client.get("/api/public/survey-companies").json()]
@@ -312,3 +312,14 @@ def test_full_sleeptech_workflow():
         assert client.get("/api/auth/me", headers=old_hdr).status_code == 401
         new_hdr = _auth_header(client, "pwtest@esgmi.com", "NewPassword2!")
         assert client.get("/api/auth/me", headers=new_hdr).status_code == 200
+
+        # 10. 관리자 설문결과 전체 초기화 검증
+        reset_res = client.post(
+            "/api/admin/surveys/reset-all",
+            json={"confirm_text": "초기화"},
+            headers=admin_hdr,
+        )
+        assert reset_res.status_code == 200, reset_res.text
+        assert reset_res.json()["deleted_responses"] >= 2
+        after_reset = client.get("/api/analytics/survey-items", headers=admin_hdr).json()
+        assert after_reset["meta"]["total_submitted"] == 0
