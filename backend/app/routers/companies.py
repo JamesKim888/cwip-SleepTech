@@ -792,7 +792,9 @@ def verify_company_opendart(
         raise HTTPException(status_code=502, detail=info.get("error") or "OpenDART API 조회 실패")
 
     if info.get("found"):
-        apply_opendart_to_company(company, info)
+        apply_res = apply_opendart_to_company(company, info, db=db)
+        if apply_res.get("duplicate_company"):
+            info["duplicate_company"] = apply_res["duplicate_company"]
         db.commit()
         db.refresh(company)
         record_audit(

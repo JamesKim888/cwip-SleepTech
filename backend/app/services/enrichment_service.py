@@ -138,9 +138,17 @@ def start_batch_enrichment(
                 if run_opendart:
                     dres = fetch_opendart_company_info(comp.name)
                     if dres.get("success") and dres.get("found"):
-                        apply_opendart_to_company(comp, dres)
+                        apply_res = apply_opendart_to_company(comp, dres, db=db)
                         stats["opendart_matched"] += 1
                         dirty = True
+                        dup_info = apply_res.get("duplicate_company")
+                        if dup_info:
+                            flagged.append({
+                                "company_id": comp.id,
+                                "company_name": comp.name,
+                                "brn": dup_info["brn"],
+                                "issue": f"중복 기업 의심 (사업자번호 {dup_info['brn']} → '{dup_info['name']}'와 동일)",
+                            })
                     elif dres.get("success"):
                         stats["opendart_not_listed"] += 1
                     elif dres.get("error") and not job_state.get("error"):
@@ -300,7 +308,16 @@ def start_batch_enrichment(
 
                 if dirty:
                     comp.global_fit_score = compute_global_fit_score(comp)
-                    db.commit()
+                    try:
+                        db.commit()
+                    except Exception as row_exc:
+                        db.rollback()
+                        flagged.append({
+                            "company_id": comp.id,
+                            "company_name": comp.name,
+                            "brn": comp.business_reg_no or "-",
+                            "issue": f"저장 건너뜀 ({str(row_exc).splitlines()[0][:80]})",
+                        })
 
                 _update_job(
                     job_id,

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import html
 from io import BytesIO
 import json
 from pathlib import Path
@@ -187,6 +188,10 @@ def fetch_opendart_company_info(company_name: str) -> dict[str, Any]:
         except Exception:
             continue
 
+    def _clean(val: Any) -> str:
+        s = html.unescape(str(val or "")).replace("\xa0", " ")
+        return re.sub(r"\s+", " ", s).strip()
+
     corp_cls_map = {"Y": "유가증권(KOSPI)", "K": "코스닥(KOSDAQ)", "N": "코넥스(KONEX)", "E": "외감·기타법인"}
     dart_url = f"https://dart.fss.or.kr/dsab007/main.do?option=corp&textCrpNm={urllib.parse.quote(entry['corp_name'])}"
 
@@ -195,41 +200,64 @@ def fetch_opendart_company_info(company_name: str) -> dict[str, Any]:
         "found": True,
         "error": None,
         "corp_code": corp_code,
-        "corp_name": data.get("corp_name") or entry["corp_name"],
+        "corp_name": _clean(data.get("corp_name") or entry["corp_name"]),
         "corp_cls": corp_cls_map.get(data.get("corp_cls", ""), data.get("corp_cls", "")),
-        "stock_code": (data.get("stock_code") or "").strip(),
-        "ceo_nm": (data.get("ceo_nm") or "").strip(),
+        "stock_code": _clean(data.get("stock_code")),
+        "ceo_nm": _clean(data.get("ceo_nm")),
         "bizr_no": _format_brn(data.get("bizr_no")),
-        "adres": (data.get("adres") or "").strip(),
+        "adres": _clean(data.get("adres")),
         "hm_url": _normalize_url(data.get("hm_url")),
-        "phn_no": (data.get("phn_no") or "").strip(),
-        "est_dt": (data.get("est_dt") or "").strip(),
+        "phn_no": _clean(data.get("phn_no")),
+        "est_dt": _clean(data.get("est_dt")),
         "revenue_krw_million": revenue_krw_million,
         "revenue_year": revenue_year,
         "dart_url": dart_url,
     }
 
 
-def apply_opendart_to_company(company: Company, info: dict[str, Any]) -> bool:
-    """OpenDART 조회 결과를 Company 레코드에 최신화 반영."""
-    if not info.get("found"):
-        return False
+def apply_opendart_to_company(company: Company, info: dict[str, Any], db: Any = None) -> dict[str, Any]:
+    """OpenDART 조회 결과를 Company 레코드에 최신화 반영.
 
-    if info.get("ceo_nm"):
-        company.ceo_name = info["ceo_nm"]
-    if info.get("bizr_no") and not company.business_reg_no:
-        company.business_reg_no = info["bizr_no"]
-    if info.get("adres"):
-        company.address = info["adres"]
-        sido, sigungu, _ = parse_region(info["adres"])
+    동일 사업자등록번호가 다른 기업에 이미 등록된 경우 UNIQUE 충돌을 방지하고
+    duplicate_company 정보를 반환해 관리자가 중복 기업을 정리할 수 있도록 안내합니다.
+    """
+    if not info.get("found"):
+        return {"applied": False, "duplicate_company": None}
+
+    def _clean(val: Any) -> str:
+        s = html.unescape(str(val or "")).replace("\xa0", " ")
+        return re.sub(r"\s+", " ", s).strip()
+
+    duplicate_company: dict[str, Any] | None = None
+    ceo_nm = _clean(info.get("ceo_nm"))
+    adres = _clean(info.get("adres"))
+    phn_no = _clean(info.get("phn_no"))
+    bizr_no = _clean(info.get("bizr_no"))
+
+    if ceo_nm:
+        company.ceo_name = ceo_nm
+    if bizr_no and not company.business_reg_no:
+        dup = None
+        if db is not None:
+            q = db.query(Company).filter(Company.business_reg_no == bizr_no)
+            if company.id is not None:
+                q = q.filter(Company.id != company.id)
+            dup = q.first()
+        if dup is not None:
+            duplicate_company = {"id": dup.id, "name": dup.name, "brn": bizr_no}
+        else:
+            company.business_reg_no = bizr_no
+    if adres:
+        company.address = adres
+        sido, sigungu, _ = parse_region(adres)
         if sido and sido != "미확인":
             company.region_sido = sido
             if sigungu:
                 company.region_sigungu = sigungu
     if info.get("hm_url") and not company.website:
         company.website = info["hm_url"]
-    if info.get("phn_no") and not company.company_phone:
-        company.company_phone = info["phn_no"]
+    if phn_no and not company.company_phone:
+        company.company_phone = phn_no
     if info.get("est_dt") and len(info["est_dt"]) >= 4 and info["est_dt"][:4].isdigit():
         company.founded_year = int(info["est_dt"][:4])
     if info.get("revenue_krw_million") is not None:
@@ -255,11 +283,12 @@ def apply_opendart_to_company(company: Company, info: dict[str, Any]) -> bool:
 
     today = datetime.now().strftime("%Y-%m-%d")
     rev_txt = f", {info['revenue_year']}년 매출 약 {round(info['revenue_krw_million']/100, 1):,}억" if info.get("revenue_krw_million") is not None else ""
-    note_line = f"[OpenDART 공시 {today}] {info.get('corp_cls', '')} · 대표 {info.get('ceo_nm', '-')}{rev_txt}"
+    dup_txt = f" [중복주의: {duplicate_company['name']}(#{duplicate_company['id']})와 사업자번호 {duplicate_company['brn']} 동일]" if duplicate_company else ""
+    note_line = f"[OpenDART 공시 {today}] {info.get('corp_cls', '')} · 대표 {ceo_nm or '-'}{rev_txt}{dup_txt}"
     prev_lines = [
         ln for ln in (company.activity_evidence_note or "").splitlines()
         if not ln.strip().startswith("[OpenDART 공시")
     ]
     company.activity_evidence_note = "\n".join([note_line, *prev_lines]).strip()
     company.global_fit_score = compute_global_fit_score(company)
-    return True
+    return {"applied": True, "duplicate_company": duplicate_company}
