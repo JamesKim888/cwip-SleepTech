@@ -35,13 +35,14 @@ DEFAULT_SURVEY_SUBJECT = (
     "[창원산업진흥원·ESG경영연구원] 슬립테크 연관 기업 및 산업 현황 온라인 설문조사 참여 요청 ({company_name})"
 )
 
-DEFAULT_SURVEY_BODY = """안녕하십니까, {company_name} {contact_name}님.
+DEFAULT_SURVEY_BODY = """안녕하십니까, {company_name} 담당자님.
 
 창원산업진흥원이 주관하고 ESG경영연구원이 수행 중인
 「슬립테크 연관 기업 및 산업 현황조사」 연구팀입니다.
 
 국내 슬립테크 산업 생태계 현황을 파악하고, 향후 「슬립테크 국제협력 실증·확산 지원사업」 및
 기업 맞춤형 R&D·인증·해외진출 지원 정책을 수립하기 위해 온라인 수요조사를 실시하고 있습니다.
+(참여기관: 서울대학교병원, 삼성병원, 범부처 통합헬스케어, 한국기계전기전자시험연구원 등)
 
 바쁘시겠지만 아래 귀사 전용 링크를 통해 설문조사에 참여해 주시면 감사하겠습니다.
 (소요시간 약 5분, 별도 로그인 불필요)
@@ -49,8 +50,10 @@ DEFAULT_SURVEY_BODY = """안녕하십니까, {company_name} {contact_name}님.
 - 설문 대상: {company_name}
 - 귀사 전용 설문 링크: {survey_url}
 
-※ 응답해 주신 내용은 통계법 및 개인정보보호법에 따라 산업 현황 분석 및 지원사업 기획 목적으로만 활용됩니다.
+※ 응답해 주신 내용은 통계법에 따라 기획 목적으로만 활용됩니다.
 ※ 문의처: ESG경영연구원 슬립테크 조사팀 ({from_email})
+
+※ 설문참석자 전원에게 상품권(사은품)이 발송됩니다.
 
 감사합니다.
 창원산업진흥원 · ESG경영연구원 슬립테크 조사팀 드림"""
@@ -59,20 +62,26 @@ DEFAULT_REMIND_SUBJECT = (
     "[재안내] 슬립테크 연관 기업 및 산업 현황 온라인 설문조사 참여 부탁드립니다 ({company_name})"
 )
 
-DEFAULT_REMIND_BODY = """안녕하십니까, {company_name} {contact_name}님.
+DEFAULT_REMIND_BODY = """안녕하십니까, {company_name} 담당자님.
 
-창원산업진흥원 · ESG경영연구원 「슬립테크 연관 기업 및 산업 현황조사」 연구팀입니다.
+창원산업진흥원이 주관하고 ESG경영연구원이 수행 중인
+「슬립테크 연관 기업 및 산업 현황조사」 연구팀입니다.
 
-앞서 안내드린 슬립테크 기업 현황 및 국제협력 실증 지원사업 수요조사가 진행 중이며,
+앞서 안내드린 슬립테크 기업 현황 및 「슬립테크 국제협력 실증·확산 지원사업」 온라인 수요조사가 진행 중이며,
 아직 귀사의 응답이 접수되지 않아 다시 한번 정중히 안내드립니다.
+(참여기관: 서울대학교병원, 삼성병원, 범부처 통합헬스케어, 한국기계전기전자시험연구원 등)
 
 아래 귀사 전용 링크로 접속하시면 로그인 없이 바로 참여하실 수 있습니다. (소요시간 약 5분)
 
 - 설문 대상: {company_name}
 - 귀사 전용 설문 링크: {survey_url}
 
+※ 응답해 주신 내용은 통계법에 따라 기획 목적으로만 활용됩니다.
+※ 문의처: ESG경영연구원 슬립테크 조사팀 ({from_email})
+
+※ 설문참석자 전원에게 상품권(사은품)이 발송됩니다.
+
 이미 응답을 완료하셨거나 담당자가 변경된 경우 본 메일로 회신해 주시면 신속히 반영하겠습니다.
-문의처: ESG경영연구원 슬립테크 조사팀 ({from_email})
 
 감사합니다.
 창원산업진흥원 · ESG경영연구원 슬립테크 조사팀 드림"""
@@ -147,7 +156,7 @@ def render_survey_email(
         survey_url=survey_url,
         survey_title=survey_title or "슬립테크 연관 기업 및 산업 현황 설문조사",
         contact_name=(contact_name or "").strip() or "담당자",
-        from_email=from_email or "admin@esgmi.com",
+        from_email=from_email or "esg@esgmi.com",
     )
 
     subject = subj_tpl.format_map(ctx).strip()
@@ -167,7 +176,7 @@ def render_survey_email(
     safe_url = html.escape(survey_url, quote=True)
     safe_company = html.escape(company_name or "귀사")
     safe_title = html.escape(survey_title or "슬립테크 연관 기업 및 산업 현황 설문조사")
-    safe_from = html.escape(from_email or "admin@esgmi.com")
+    safe_from = html.escape(from_email or "esg@esgmi.com")
     test_banner = (
         '<div style="background:#fef3c7;border:1px solid #f59e0b;color:#92400e;'
         'padding:10px 14px;border-radius:8px;font-size:12px;margin-bottom:18px;font-weight:600;">'

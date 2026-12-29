@@ -207,11 +207,19 @@ export interface Survey {
   submitted_count: number;
 }
 
+export type SurveyProgressStage =
+  | 'NOT_STARTED'
+  | 'EMAIL_SENT'
+  | 'PHONE_CALLED'
+  | 'RECEIPT_CONFIRMED'
+  | 'SUBMITTED';
+
 export interface SurveyInvitation {
   id: number;
   survey_id: number;
   company_id: number;
   company_name: string;
+  company_phone: string;
   token: string;
   survey_url: string;
   respondent_name: string;
@@ -225,6 +233,14 @@ export interface SurveyInvitation {
   last_sent_at: string | null;
   last_sent_to: string;
   last_email_error: string;
+  phone_called: boolean;
+  phone_called_at: string | null;
+  receipt_confirmed: boolean;
+  receipt_confirmed_at: string | null;
+  progress_memo: string;
+  progress_updated_by: string;
+  progress_updated_at: string | null;
+  progress_stage: SurveyProgressStage | string;
   response?: SurveyResponseData | null;
 }
 
@@ -275,6 +291,8 @@ export interface SurveyEmailStatus {
     failed_count: number;
     remind_eligible: number;
     submitted_count: number;
+    phone_called_count?: number;
+    receipt_confirmed_count?: number;
   };
   active_job: EmailDispatchJob | null;
 }

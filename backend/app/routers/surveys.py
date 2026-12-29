@@ -13,6 +13,7 @@ from app.core.security_guard import (
     encrypt_survey_data_pii,
     format_survey_response_out,
     mask_email,
+    mask_phone,
     raise_if_bot_blocked,
     send_security_alert,
 )
@@ -20,6 +21,7 @@ from app.models.entities import Company, Survey, SurveyEmailLog, SurveyInvitatio
 from app.schemas.schemas import (
     InvitationBatchCreate,
     InvitationOut,
+    InvitationProgressUpdate,
     SurveyCreate,
     SurveyEmailDispatchRequest,
     SurveyEmailLogOut,
@@ -110,6 +112,57 @@ def _mask_email_list(raw: str | None) -> str:
         return ""
     parts = [p.strip() for p in str(raw).split(",") if p.strip()]
     return ", ".join(mask_email(p) for p in parts)
+
+
+def _compute_progress_stage(inv: SurveyInvitation) -> str:
+    """진행단계 자동 계산: 메일발송 -> 전화통화 -> 접수확인 -> 설문완료."""
+    if inv.status == "SUBMITTED":
+        return "SUBMITTED"
+    if bool(inv.receipt_confirmed):
+        return "RECEIPT_CONFIRMED"
+    if bool(inv.phone_called):
+        return "PHONE_CALLED"
+    if (inv.email_status or "NOT_SENT") == "SENT":
+        return "EMAIL_SENT"
+    return "NOT_STARTED"
+
+
+def _to_invitation_out(inv: SurveyInvitation, is_viewer: bool = False) -> InvitationOut:
+    cname = inv.company.name if inv.company else ""
+    raw_phone = ((inv.company.company_phone or inv.company.contact_phone) if inv.company else "") or ""
+    inv_email_plain = decrypt_pii(inv.respondent_email)
+    resolved_emails = resolve_invitation_emails(inv)
+    company_email_plain = ", ".join(resolved_emails)
+    last_sent_to_plain = inv.last_sent_to or ""
+    return InvitationOut(
+        id=inv.id,
+        survey_id=inv.survey_id,
+        company_id=inv.company_id,
+        company_name=cname,
+        company_phone=mask_phone(raw_phone) if (is_viewer and raw_phone) else raw_phone,
+        token=inv.token,
+        survey_url=_build_survey_url(inv.token),
+        respondent_name=inv.respondent_name,
+        respondent_email=mask_email(inv_email_plain) if is_viewer else inv_email_plain,
+        company_email=_mask_email_list(company_email_plain) if is_viewer else company_email_plain,
+        has_valid_email=len(resolved_emails) > 0,
+        status=inv.status,
+        submitted_at=inv.submitted_at,
+        email_status=inv.email_status or "NOT_SENT",
+        email_send_count=inv.email_send_count or 0,
+        last_sent_at=inv.last_sent_at,
+        last_sent_to=_mask_email_list(last_sent_to_plain) if is_viewer else last_sent_to_plain,
+        last_email_error=inv.last_email_error or "",
+        phone_called=bool(inv.phone_called),
+        phone_called_at=inv.phone_called_at,
+        receipt_confirmed=bool(inv.receipt_confirmed),
+        receipt_confirmed_at=inv.receipt_confirmed_at,
+        progress_memo=inv.progress_memo or "",
+        progress_updated_by=inv.progress_updated_by or "",
+        progress_updated_at=inv.progress_updated_at,
+        progress_stage=_compute_progress_stage(inv),
+        response=_to_response_out(inv.response, mask_pii=is_viewer) if inv.response else None,
+    )
 
 
 def _derive_summary_from_answers(data: dict[str, Any]) -> dict[str, Any]:
@@ -310,33 +363,67 @@ def list_invitations(
             continue
         if interest and (not inv.response or inv.response.program_interest != interest):
             continue
-        inv_email_plain = decrypt_pii(inv.respondent_email)
-        resolved_emails = resolve_invitation_emails(inv)
-        company_email_plain = ", ".join(resolved_emails)
-        last_sent_to_plain = inv.last_sent_to or ""
-        results.append(
-            InvitationOut(
-                id=inv.id,
-                survey_id=inv.survey_id,
-                company_id=inv.company_id,
-                company_name=cname,
-                token=inv.token,
-                survey_url=_build_survey_url(inv.token),
-                respondent_name=inv.respondent_name,
-                respondent_email=mask_email(inv_email_plain) if is_viewer else inv_email_plain,
-                company_email=_mask_email_list(company_email_plain) if is_viewer else company_email_plain,
-                has_valid_email=len(resolved_emails) > 0,
-                status=inv.status,
-                submitted_at=inv.submitted_at,
-                email_status=inv.email_status or "NOT_SENT",
-                email_send_count=inv.email_send_count or 0,
-                last_sent_at=inv.last_sent_at,
-                last_sent_to=_mask_email_list(last_sent_to_plain) if is_viewer else last_sent_to_plain,
-                last_email_error=inv.last_email_error or "",
-                response=_to_response_out(inv.response, mask_pii=is_viewer) if inv.response else None,
-            )
-        )
+        results.append(_to_invitation_out(inv, is_viewer=is_viewer))
     return results
+
+
+@router.patch("/api/surveys/invitations/{invitation_id}/progress", response_model=InvitationOut)
+def update_invitation_progress(
+    invitation_id: int,
+    payload: InvitationProgressUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """설문 발송 후 전화통화·접수확인 체크 및 통화/진행내용 메모 저장."""
+    inv = (
+        db.query(SurveyInvitation)
+        .options(selectinload(SurveyInvitation.company), selectinload(SurveyInvitation.response))
+        .filter(SurveyInvitation.id == invitation_id)
+        .first()
+    )
+    if not inv:
+        raise HTTPException(status_code=404, detail="초대 내역을 찾을 수 없습니다.")
+
+    now = datetime.now(timezone.utc)
+    changes: list[str] = []
+
+    if payload.phone_called is not None:
+        new_called = bool(payload.phone_called)
+        if bool(inv.phone_called) != new_called:
+            inv.phone_called = new_called
+            inv.phone_called_at = now if new_called else None
+            changes.append(f"전화통화={'완료' if new_called else '해제'}")
+
+    if payload.receipt_confirmed is not None:
+        new_rcpt = bool(payload.receipt_confirmed)
+        if bool(inv.receipt_confirmed) != new_rcpt:
+            inv.receipt_confirmed = new_rcpt
+            inv.receipt_confirmed_at = now if new_rcpt else None
+            changes.append(f"접수확인={'완료' if new_rcpt else '해제'}")
+
+    if payload.progress_memo is not None:
+        new_memo = payload.progress_memo.strip()
+        if (inv.progress_memo or "") != new_memo:
+            inv.progress_memo = new_memo
+            changes.append("진행메모 수정")
+
+    inv.progress_updated_by = current_user.email
+    inv.progress_updated_at = now
+    db.commit()
+    db.refresh(inv)
+
+    cname = inv.company.name if inv.company else str(inv.company_id)
+    record_audit(
+        db,
+        current_user,
+        "SURVEY_PROGRESS_UPDATE",
+        "SurveyInvitation",
+        str(inv.id),
+        f"{cname}: {', '.join(changes) if changes else '진행상태 저장'} (단계={_compute_progress_stage(inv)})",
+        request,
+    )
+    return _to_invitation_out(inv, is_viewer=False)
 
 
 @router.post("/api/surveys/{survey_id}/invitations/batch", response_model=list[InvitationOut])
@@ -497,6 +584,8 @@ def get_survey_email_status(
     failed_count = 0
     remind_eligible = 0
     submitted_count = 0
+    phone_called_count = 0
+    receipt_confirmed_count = 0
 
     for inv in invs:
         emails = resolve_invitation_emails(inv)
@@ -508,6 +597,10 @@ def get_survey_email_status(
 
         if inv.status == "SUBMITTED":
             submitted_count += 1
+        if bool(inv.phone_called):
+            phone_called_count += 1
+        if bool(inv.receipt_confirmed):
+            receipt_confirmed_count += 1
 
         es = inv.email_status or "NOT_SENT"
         if es == "SENT":
@@ -550,6 +643,8 @@ def get_survey_email_status(
             "failed_count": failed_count,
             "remind_eligible": remind_eligible,
             "submitted_count": submitted_count,
+            "phone_called_count": phone_called_count,
+            "receipt_confirmed_count": receipt_confirmed_count,
         },
         "active_job": get_active_dispatch_job(survey_id),
     }

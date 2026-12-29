@@ -37,6 +37,20 @@ def _ensure_company_json_columns() -> None:
                 conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN last_sent_to VARCHAR(255) DEFAULT ''"))
             if "last_email_error" not in inv_cols:
                 conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN last_email_error VARCHAR(500) DEFAULT ''"))
+            if "phone_called" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN phone_called BOOLEAN DEFAULT FALSE"))
+            if "phone_called_at" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN phone_called_at TIMESTAMP"))
+            if "receipt_confirmed" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN receipt_confirmed BOOLEAN DEFAULT FALSE"))
+            if "receipt_confirmed_at" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN receipt_confirmed_at TIMESTAMP"))
+            if "progress_memo" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN progress_memo TEXT DEFAULT ''"))
+            if "progress_updated_by" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN progress_updated_by VARCHAR(120) DEFAULT ''"))
+            if "progress_updated_at" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN progress_updated_at TIMESTAMP"))
 
 
 @asynccontextmanager

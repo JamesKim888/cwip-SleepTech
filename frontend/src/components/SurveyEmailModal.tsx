@@ -192,7 +192,7 @@ export default function SurveyEmailModal({
     const cname = sampleInv?.company_name || '세라젬';
     const url = sampleInv?.survey_url || `${emailStatus?.public_base_url || 'http://portal.esgmi.com'}/s/sample-token`;
     const contact = sampleInv?.respondent_name || '담당자';
-    const fromEmail = emailStatus?.smtp.from_email || 'admin@esgmi.com';
+    const fromEmail = emailStatus?.smtp.from_email || 'esg@esgmi.com';
     const title = emailStatus?.survey_title || '슬립테크 연관 기업 및 산업 현황 설문조사';
     const replaceVars = (tpl: string) =>
       tpl
@@ -634,7 +634,6 @@ SMTP_FROM_EMAIL=본인계정@esgmi.com`}
                   자동 치환 변수:{' '}
                   <code className="px-1.5 py-0.5 bg-slate-100 rounded text-slate-700">{'{company_name}'}</code>{' '}
                   <code className="px-1.5 py-0.5 bg-slate-100 rounded text-slate-700">{'{survey_url}'}</code>{' '}
-                  <code className="px-1.5 py-0.5 bg-slate-100 rounded text-slate-700">{'{contact_name}'}</code>{' '}
                   <code className="px-1.5 py-0.5 bg-slate-100 rounded text-slate-700">{'{from_email}'}</code>
                 </div>
 

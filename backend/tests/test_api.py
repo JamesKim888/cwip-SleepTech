@@ -557,4 +557,46 @@ def test_survey_email_automation(monkeypatch):
         assert viewer_logs.status_code == 200
         assert all("*" in lg["recipient_email"] for lg in viewer_logs.json() if lg["recipient_email"])
 
+        # 8. 설문진행 관리 (메일발송 -> 전화통화 -> 접수확인 -> 설문완료 + 통화/진행 메모) 검증
+        assert updated_multi["progress_stage"] == "EMAIL_SENT"
+
+        # VIEWER는 진행상태 수정 불가
+        assert (
+            client.patch(
+                f"/api/surveys/invitations/{multi_inv['id']}/progress",
+                json={"phone_called": True},
+                headers=viewer_hdr,
+            ).status_code
+            == 403
+        )
+
+        # 전화통화 체크 -> PHONE_CALLED 단계 전환
+        p1 = client.patch(
+            f"/api/surveys/invitations/{multi_inv['id']}/progress",
+            json={"phone_called": True, "progress_memo": "담당자 통화 완료, 메일 확인 중"},
+            headers=admin_hdr,
+        )
+        assert p1.status_code == 200, p1.text
+        assert p1.json()["phone_called"] is True
+        assert p1.json()["phone_called_at"] is not None
+        assert p1.json()["progress_stage"] == "PHONE_CALLED"
+        assert p1.json()["progress_memo"] == "담당자 통화 완료, 메일 확인 중"
+
+        # 접수확인 체크 -> RECEIPT_CONFIRMED 단계 전환
+        p2 = client.patch(
+            f"/api/surveys/invitations/{multi_inv['id']}/progress",
+            json={"receipt_confirmed": True, "progress_memo": "담당자 접수확인 완료, 금주 응답 예정"},
+            headers=admin_hdr,
+        )
+        assert p2.status_code == 200, p2.text
+        assert p2.json()["receipt_confirmed"] is True
+        assert p2.json()["receipt_confirmed_at"] is not None
+        assert p2.json()["progress_stage"] == "RECEIPT_CONFIRMED"
+        assert "금주 응답 예정" in p2.json()["progress_memo"]
+
+        # email-status 집계에도 전화통화·접수확인 카운트 반영
+        st2 = client.get(f"/api/surveys/{survey_id}/email-status", headers=admin_hdr).json()
+        assert st2["summary"]["phone_called_count"] >= 1
+        assert st2["summary"]["receipt_confirmed_count"] >= 1
+
     get_settings.cache_clear()

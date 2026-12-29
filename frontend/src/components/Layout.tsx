@@ -17,7 +17,7 @@ const NAV_ITEMS = [
   { to: '/', label: '생태계 대시보드', icon: LayoutDashboard },
   { to: '/discovery', label: 'AI 기업 발굴·활동검증', icon: Sparkles },
   { to: '/companies', label: '기업 DB 관리', icon: Building2 },
-  { to: '/surveys', label: '설문·수요조사', icon: ClipboardList },
+  { to: '/surveys', label: '설문진행 관리', icon: ClipboardList },
   { to: '/survey-analysis', label: '설문 항목별 분석', icon: FileBarChart2 },
   { to: '/analytics', label: '교차분석·국제협력', icon: BarChart3 },
   { to: '/exports', label: '성과물 출력 센터', icon: Download },

@@ -388,6 +388,7 @@ class InvitationOut(BaseModel):
     survey_id: int
     company_id: int
     company_name: str = ""
+    company_phone: str = ""
     token: str
     survey_url: str = ""
     respondent_name: str
@@ -401,7 +402,21 @@ class InvitationOut(BaseModel):
     last_sent_at: datetime | None = None
     last_sent_to: str = ""
     last_email_error: str = ""
+    phone_called: bool = False
+    phone_called_at: datetime | None = None
+    receipt_confirmed: bool = False
+    receipt_confirmed_at: datetime | None = None
+    progress_memo: str = ""
+    progress_updated_by: str = ""
+    progress_updated_at: datetime | None = None
+    progress_stage: str = "NOT_STARTED"  # NOT_STARTED | EMAIL_SENT | PHONE_CALLED | RECEIPT_CONFIRMED | SUBMITTED
     response: SurveyResponseOut | None = None
+
+
+class InvitationProgressUpdate(BaseModel):
+    phone_called: bool | None = None
+    receipt_confirmed: bool | None = None
+    progress_memo: str | None = None
 
 
 class SurveyEmailTestRequest(BaseModel):

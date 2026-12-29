@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -13,15 +14,27 @@ import {
   History,
   Loader2,
   Mail,
+  MessageSquareText,
+  Phone,
+  PhoneCall,
+  Save,
   Search,
   Send,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import SurveyEmailModal from '../components/SurveyEmailModal';
 import SurveyResultView from '../components/SurveyResultView';
-import { Company, Survey, SurveyEmailStatus, SurveyInvitation, User } from '../types';
+import {
+  Company,
+  Survey,
+  SurveyEmailStatus,
+  SurveyInvitation,
+  SurveyProgressStage,
+  User,
+} from '../types';
 
 function fmtShortDate(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -37,6 +50,46 @@ function fmtShortDate(iso: string | null | undefined): string {
   }
 }
 
+const STAGE_META: Record<
+  SurveyProgressStage,
+  { label: string; badge: string; stepIndex: number }
+> = {
+  NOT_STARTED: {
+    label: '발송대기',
+    badge: 'bg-slate-100 text-slate-600 border-slate-200',
+    stepIndex: 0,
+  },
+  EMAIL_SENT: {
+    label: '메일발송',
+    badge: 'bg-blue-100 text-blue-800 border-blue-200',
+    stepIndex: 1,
+  },
+  PHONE_CALLED: {
+    label: '전화통화',
+    badge: 'bg-amber-100 text-amber-800 border-amber-200',
+    stepIndex: 2,
+  },
+  RECEIPT_CONFIRMED: {
+    label: '접수확인',
+    badge: 'bg-purple-100 text-purple-800 border-purple-200',
+    stepIndex: 3,
+  },
+  SUBMITTED: {
+    label: '설문완료',
+    badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    stepIndex: 4,
+  },
+};
+
+const QUICK_MEMO_CHIPS = [
+  '담당자 통화 완료 (메일 접수 확인)',
+  '부재중 (재통화 필요)',
+  '이메일 주소 변경·재발송 요청',
+  '이번 주 내 설문 참여 예정',
+  '담당자 부서 전달 완료',
+  '참여 보류/거절',
+];
+
 export default function SurveysPage() {
   const [surveys, setSurveys] = useState<Survey[]>([]);
   const [activeSurveyId, setActiveSurveyId] = useState<number | null>(null);
@@ -46,9 +99,9 @@ export default function SurveysPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
 
-  // 기업별 설문결과 조회 필터
+  // 필터
   const [searchInv, setSearchInv] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [stageFilter, setStageFilter] = useState('');
   const [emailFilter, setEmailFilter] = useState('');
   const [interestFilter, setInterestFilter] = useState('');
   const [showAllRows, setShowAllRows] = useState(false);
@@ -59,6 +112,14 @@ export default function SurveysPage() {
   const [emailModalTab, setEmailModalTab] = useState<'send' | 'logs'>('send');
   const [emailModalMode, setEmailModalMode] = useState<'BATCH_UNSENT' | 'SELECTED' | 'REMIND' | 'RETRY_FAILED'>('BATCH_UNSENT');
 
+  // 행별 진행체크 저장 상태 및 통화·진행 메모 모달
+  const [savingProgressId, setSavingProgressId] = useState<number | null>(null);
+  const [memoTarget, setMemoTarget] = useState<SurveyInvitation | null>(null);
+  const [memoPhoneCalled, setMemoPhoneCalled] = useState(false);
+  const [memoReceiptConfirmed, setMemoReceiptConfirmed] = useState(false);
+  const [memoText, setMemoText] = useState('');
+  const [memoSaving, setMemoSaving] = useState(false);
+
   const [previewInv, setPreviewInv] = useState<SurveyInvitation | null>(null);
   const [me, setMe] = useState<User | null>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -67,7 +128,7 @@ export default function SurveysPage() {
   const [resetErr, setResetErr] = useState('');
 
   const openSurveyUrl = `${window.location.origin}/survey`;
-  const canSendEmail = me?.role === 'ADMIN' || me?.role === 'RESEARCHER';
+  const canEdit = me?.role === 'ADMIN' || me?.role === 'RESEARCHER';
 
   const loadSurveys = async () => {
     const [sRes, cRes, meRes] = await Promise.all([
@@ -148,32 +209,113 @@ export default function SurveysPage() {
     if (activeSurveyId) await loadInvitations(activeSurveyId);
   };
 
+  const handleQuickProgressToggle = async (
+    inv: SurveyInvitation,
+    patch: { phone_called?: boolean; receipt_confirmed?: boolean }
+  ) => {
+    if (!canEdit) return;
+    setSavingProgressId(inv.id);
+    try {
+      const res = await api.patch<SurveyInvitation>(
+        `/api/surveys/invitations/${inv.id}/progress`,
+        patch
+      );
+      setInvitations((prev) => prev.map((item) => (item.id === inv.id ? res.data : item)));
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '진행 상태 저장에 실패했습니다.');
+    } finally {
+      setSavingProgressId(null);
+    }
+  };
+
+  const openMemoModal = (inv: SurveyInvitation) => {
+    setMemoTarget(inv);
+    setMemoPhoneCalled(Boolean(inv.phone_called));
+    setMemoReceiptConfirmed(Boolean(inv.receipt_confirmed));
+    setMemoText(inv.progress_memo || '');
+  };
+
+  const appendQuickChip = (chip: string) => {
+    const stamp = new Date().toLocaleString('ko-KR', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const line = `[${stamp}] ${chip}`;
+    setMemoText((prev) => (prev.trim() ? `${prev.trim()}\n${line}` : line));
+  };
+
+  const handleSaveMemoModal = async () => {
+    if (!memoTarget || !canEdit) return;
+    setMemoSaving(true);
+    try {
+      const res = await api.patch<SurveyInvitation>(
+        `/api/surveys/invitations/${memoTarget.id}/progress`,
+        {
+          phone_called: memoPhoneCalled,
+          receipt_confirmed: memoReceiptConfirmed,
+          progress_memo: memoText,
+        }
+      );
+      setInvitations((prev) => prev.map((item) => (item.id === memoTarget.id ? res.data : item)));
+      setNotice(`'${memoTarget.company_name}' 설문 진행상태 및 통화내용 메모가 저장되었습니다.`);
+      setMemoTarget(null);
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '진행 메모 저장에 실패했습니다.');
+    } finally {
+      setMemoSaving(false);
+    }
+  };
+
   const copyText = (key: string, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(key);
     setTimeout(() => setCopiedId(null), 1800);
   };
 
+  // 진행단계별 집계 (누적 현황)
+  const stageStats = useMemo(() => {
+    const total = invitations.length;
+    const emailSent = invitations.filter((i) => i.email_status === 'SENT').length;
+    const phoneCalled = invitations.filter((i) => i.phone_called).length;
+    const receiptConfirmed = invitations.filter((i) => i.receipt_confirmed).length;
+    const submitted = invitations.filter((i) => i.status === 'SUBMITTED').length;
+    const notStarted = invitations.filter((i) => (i.progress_stage || 'NOT_STARTED') === 'NOT_STARTED').length;
+    const memoCount = invitations.filter((i) => Boolean((i.progress_memo || '').trim())).length;
+    return { total, emailSent, phoneCalled, receiptConfirmed, submitted, notStarted, memoCount };
+  }, [invitations]);
+
   const filteredInvitations = useMemo(() => {
     return invitations.filter((inv) => {
-      if (statusFilter && inv.status !== statusFilter) return false;
+      const stg = (inv.progress_stage || 'NOT_STARTED') as SurveyProgressStage;
+      if (stageFilter === 'NOT_STARTED' && stg !== 'NOT_STARTED') return false;
+      if (stageFilter === 'EMAIL_SENT' && inv.email_status !== 'SENT') return false;
+      if (stageFilter === 'PHONE_CALLED' && !inv.phone_called) return false;
+      if (stageFilter === 'RECEIPT_CONFIRMED' && !inv.receipt_confirmed) return false;
+      if (stageFilter === 'SUBMITTED' && inv.status !== 'SUBMITTED') return false;
+      if (stageFilter === 'NEED_CALL' && (inv.email_status !== 'SENT' || inv.phone_called || inv.status === 'SUBMITTED')) return false;
+      if (stageFilter === 'HAS_MEMO' && !(inv.progress_memo || '').trim()) return false;
+
       if (interestFilter && inv.response?.program_interest !== interestFilter) return false;
       if (emailFilter === 'NO_EMAIL' && inv.has_valid_email) return false;
       if (emailFilter === 'NOT_SENT' && (!inv.has_valid_email || inv.email_status !== 'NOT_SENT')) return false;
       if (emailFilter === 'SENT' && inv.email_status !== 'SENT') return false;
       if (emailFilter === 'FAILED' && inv.email_status !== 'FAILED') return false;
+
       if (searchInv.trim()) {
         const q = searchInv.trim().toLowerCase();
         const matchName = inv.company_name.toLowerCase().includes(q);
         const matchEmail = (inv.company_email || inv.respondent_email || '').toLowerCase().includes(q);
-        if (!matchName && !matchEmail) return false;
+        const matchPhone = (inv.company_phone || '').toLowerCase().includes(q);
+        const matchMemo = (inv.progress_memo || '').toLowerCase().includes(q);
+        if (!matchName && !matchEmail && !matchPhone && !matchMemo) return false;
       }
       return true;
     });
-  }, [invitations, statusFilter, emailFilter, interestFilter, searchInv]);
+  }, [invitations, stageFilter, emailFilter, interestFilter, searchInv]);
 
   const visibleInvitations = showAllRows ? filteredInvitations : filteredInvitations.slice(0, 100);
-  const submittedCount = invitations.filter((i) => i.status === 'SUBMITTED').length;
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectableVisible = useMemo(
@@ -218,13 +360,13 @@ export default function SurveysPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">설문조사 화면 및 기업별 설문결과 조회</h1>
+          <h1 className="text-2xl font-bold text-slate-900">설문진행 관리 및 기업별 설문결과 조회</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            구글 설문지 전 문항(Q1~Q19 + 개인정보 동의) 웹 설문 배포, 이메일 자동 발송 및 기업별 응답 결과 조회·관리
+            메일발송 → 전화통화 → 접수확인 → 설문완료 4단계 진행 관리, 통화내용 메모 및 기업별 응답 결과 조회
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canSendEmail && activeSurveyId && (
+          {canEdit && activeSurveyId && (
             <button
               onClick={() => openEmailModal('send', selectedIds.length > 0 ? 'SELECTED' : 'BATCH_UNSENT')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold whitespace-nowrap shadow-sm"
@@ -261,13 +403,15 @@ export default function SurveysPage() {
             {copiedId === 'open_survey' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
             {copiedId === 'open_survey' ? '공용 링크 복사됨' : '공용 설문링크 복사'}
           </button>
-          <button
-            onClick={handleIssueAllActive}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap"
-          >
-            <Send className="w-3.5 h-3.5" /> 미발급 기업 일괄 발급
-          </button>
-          {me?.role === 'ADMIN' && submittedCount > 0 && (
+          {canEdit && (
+            <button
+              onClick={handleIssueAllActive}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" /> 미발급 기업 일괄 발급
+            </button>
+          )}
+          {me?.role === 'ADMIN' && stageStats.submitted > 0 && (
             <button
               onClick={() => {
                 setResetErr('');
@@ -282,23 +426,107 @@ export default function SurveysPage() {
         </div>
       </div>
 
-      {/* 상단 현황 요약 바 */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-          <div className="text-slate-500">전체 조사 대상 기업</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{invitations.length}개사</div>
+      {/* 4단계 설문진행 파이프라인 요약 (클릭 시 단계별 필터) */}
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="font-bold text-slate-800 flex items-center gap-1.5">
+            설문 진행단계 현황{' '}
+            <span className="text-slate-400 font-normal">
+              (전체 대상 {stageStats.total}개사 · 단계 카드를 클릭하면 해당 기업만 필터링됩니다)
+            </span>
+          </div>
+          {stageFilter && (
+            <button
+              onClick={() => setStageFilter('')}
+              className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+            >
+              단계 필터 해제
+            </button>
+          )}
         </div>
-        <div className="bg-white p-4 rounded-xl border border-emerald-200 shadow-sm">
-          <div className="text-emerald-700 font-semibold">설문 응답 완료 (조회 가능)</div>
-          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{submittedCount}개사</div>
-        </div>
-        <div className="bg-white p-4 rounded-xl border border-amber-200 shadow-sm">
-          <div className="text-amber-700 font-semibold">응답 대기</div>
-          <div className="text-2xl font-extrabold text-amber-700 mt-1">{invitations.length - submittedCount}개사</div>
-        </div>
-        <div className="bg-white p-4 rounded-xl border border-blue-200 shadow-sm">
-          <div className="text-blue-700 font-semibold">공용 설문조사 URL</div>
-          <div className="font-mono text-[11px] text-blue-800 mt-1.5 truncate">{openSurveyUrl}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          {[
+            {
+              key: 'EMAIL_SENT',
+              step: '1단계',
+              title: '메일발송',
+              count: stageStats.emailSent,
+              sub: `이메일 보유 ${emailStatus?.summary.with_email ?? '-'}개사 중`,
+              icon: Mail,
+              activeCls: 'border-blue-500 ring-2 ring-blue-100 bg-blue-50/60',
+              idleCls: 'border-blue-200 hover:border-blue-400 bg-white',
+              numCls: 'text-blue-700',
+              iconCls: 'text-blue-600',
+            },
+            {
+              key: 'PHONE_CALLED',
+              step: '2단계',
+              title: '전화통화',
+              count: stageStats.phoneCalled,
+              sub: `발송 후 미통화 ${Math.max(0, stageStats.emailSent - stageStats.phoneCalled)}개사`,
+              icon: PhoneCall,
+              activeCls: 'border-amber-500 ring-2 ring-amber-100 bg-amber-50/60',
+              idleCls: 'border-amber-200 hover:border-amber-400 bg-white',
+              numCls: 'text-amber-700',
+              iconCls: 'text-amber-600',
+            },
+            {
+              key: 'RECEIPT_CONFIRMED',
+              step: '3단계',
+              title: '접수확인',
+              count: stageStats.receiptConfirmed,
+              sub: `진행메모 기록 ${stageStats.memoCount}개사`,
+              icon: UserCheck,
+              activeCls: 'border-purple-500 ring-2 ring-purple-100 bg-purple-50/60',
+              idleCls: 'border-purple-200 hover:border-purple-400 bg-white',
+              numCls: 'text-purple-700',
+              iconCls: 'text-purple-600',
+            },
+            {
+              key: 'SUBMITTED',
+              step: '4단계',
+              title: '설문완료',
+              count: stageStats.submitted,
+              sub:
+                stageStats.total > 0
+                  ? `응답률 ${((stageStats.submitted / stageStats.total) * 100).toFixed(1)}%`
+                  : '응답률 0%',
+              icon: CheckCircle2,
+              activeCls: 'border-emerald-500 ring-2 ring-emerald-100 bg-emerald-50/60',
+              idleCls: 'border-emerald-200 hover:border-emerald-400 bg-white',
+              numCls: 'text-emerald-700',
+              iconCls: 'text-emerald-600',
+            },
+          ].map((card, idx) => {
+            const Icon = card.icon;
+            const isSelected = stageFilter === card.key;
+            return (
+              <div key={card.key} className="relative flex items-stretch">
+                <button
+                  type="button"
+                  onClick={() => setStageFilter(isSelected ? '' : card.key)}
+                  className={`flex-1 text-left p-4 rounded-xl border transition-all ${
+                    isSelected ? card.activeCls : card.idleCls
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 font-bold text-slate-700">
+                      <Icon className={`w-4 h-4 ${card.iconCls}`} />
+                      {card.step} · {card.title}
+                    </span>
+                    <span className="text-[11px] text-slate-400">{isSelected ? '필터 중' : '보기'}</span>
+                  </div>
+                  <div className={`text-2xl font-extrabold mt-1.5 ${card.numCls}`}>{card.count}개사</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{card.sub}</div>
+                </button>
+                {idx < 3 && (
+                  <div className="hidden lg:flex items-center -mr-2.5 pl-0.5 z-10 text-slate-300 pointer-events-none">
+                    <ArrowRight className="w-4 h-4" />
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -334,7 +562,7 @@ export default function SurveysPage() {
                 <strong className="text-rose-700">{emailStatus.summary.failed_count}</strong>
               </span>
             </div>
-            {canSendEmail && (
+            {canEdit && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   onClick={() => openEmailModal('send', 'BATCH_UNSENT')}
@@ -379,22 +607,31 @@ export default function SurveysPage() {
       )}
 
       {notice && (
-        <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-sm">{notice}</div>
+        <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-sm flex items-center justify-between gap-2">
+          <span>{notice}</span>
+          <button onClick={() => setNotice('')} className="text-blue-500 hover:text-blue-800">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       {/* 필터 바 */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2.5 text-xs">
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {[
             { v: '', l: `전체 (${invitations.length})` },
-            { v: 'SUBMITTED', l: `응답 완료 (${submittedCount})` },
-            { v: 'PENDING', l: `응답 대기 (${invitations.length - submittedCount})` },
+            { v: 'NOT_STARTED', l: `발송대기 (${stageStats.notStarted})` },
+            { v: 'NEED_CALL', l: '발송후 통화필요' },
+            { v: 'PHONE_CALLED', l: `전화통화 (${stageStats.phoneCalled})` },
+            { v: 'RECEIPT_CONFIRMED', l: `접수확인 (${stageStats.receiptConfirmed})` },
+            { v: 'SUBMITTED', l: `설문완료 (${stageStats.submitted})` },
+            { v: 'HAS_MEMO', l: `메모있음 (${stageStats.memoCount})` },
           ].map((t) => (
             <button
               key={t.v}
-              onClick={() => setStatusFilter(t.v)}
+              onClick={() => setStageFilter(t.v)}
               className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap ${
-                statusFilter === t.v ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                stageFilter === t.v ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
               {t.l}
@@ -402,12 +639,12 @@ export default function SurveysPage() {
           ))}
         </div>
 
-        <div className="relative flex-1 min-w-[200px]">
+        <div className="relative flex-1 min-w-[220px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2" />
           <input
             value={searchInv}
             onChange={(e) => setSearchInv(e.target.value)}
-            placeholder="기업명 또는 이메일로 검색..."
+            placeholder="기업명, 이메일, 전화번호, 통화메모 검색..."
             className="w-full pl-9 pr-3 py-1.5 border rounded-lg"
           />
         </div>
@@ -437,7 +674,7 @@ export default function SurveysPage() {
       </div>
 
       {/* 선택 발송 액션 바 */}
-      {canSendEmail && selectedIds.length > 0 && (
+      {canEdit && selectedIds.length > 0 && (
         <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="font-bold text-indigo-900">
             총 {selectedIds.length}개사 선택됨
@@ -459,11 +696,11 @@ export default function SurveysPage() {
         </div>
       )}
 
-      {/* 기업별 설문결과 조회 테이블 */}
+      {/* 기업별 설문진행 관리 테이블 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold text-slate-800">
-            기업별 설문조사 현황 및 결과 조회 ({filteredInvitations.length}개사)
+            기업별 설문진행 관리 ({filteredInvitations.length}개사)
           </span>
           <div className="flex items-center gap-3">
             <span className="text-slate-400">
@@ -482,10 +719,10 @@ export default function SurveysPage() {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] text-xs text-left">
+          <table className="w-full min-w-[1160px] text-xs text-left">
             <thead className="bg-slate-50 text-slate-600 border-b">
               <tr>
-                {canSendEmail && (
+                {canEdit && (
                   <th className="px-3 py-3 w-10 text-center">
                     <input
                       type="checkbox"
@@ -496,21 +733,31 @@ export default function SurveysPage() {
                     />
                   </th>
                 )}
-                <th className="px-4 py-3 whitespace-nowrap">기업명</th>
-                <th className="px-3 py-3 whitespace-nowrap">응답 상태</th>
-                <th className="px-3 py-3 whitespace-nowrap">메일 발송</th>
-                <th className="px-3 py-3 whitespace-nowrap">Q16 참여의향 / 희망지역</th>
-                <th className="px-3 py-3 whitespace-nowrap">응답자 / 기업 이메일</th>
+                <th className="px-4 py-3 whitespace-nowrap">기업명 / 연락처</th>
+                <th className="px-3 py-3 whitespace-nowrap">진행단계 (메일→통화→접수→완료)</th>
+                <th className="px-3 py-3 text-center whitespace-nowrap">전화통화</th>
+                <th className="px-3 py-3 text-center whitespace-nowrap">접수확인</th>
+                <th className="px-3 py-3 whitespace-nowrap">통화·진행내용 메모</th>
                 <th className="px-3 py-3 text-center whitespace-nowrap">조회 및 발송</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visibleInvitations.map((inv) => {
-                const a = inv.response?.answers_json || {};
                 const displayEmail = inv.company_email || inv.respondent_email || '';
+                const stageKey = (inv.progress_stage || 'NOT_STARTED') as SurveyProgressStage;
+                const stageMeta = STAGE_META[stageKey] || STAGE_META.NOT_STARTED;
+                const isRowSaving = savingProgressId === inv.id;
+
+                const stepDone = [
+                  inv.email_status === 'SENT',
+                  Boolean(inv.phone_called),
+                  Boolean(inv.receipt_confirmed),
+                  inv.status === 'SUBMITTED',
+                ];
+
                 return (
                   <tr key={inv.id} className="hover:bg-blue-50/30 align-middle">
-                    {canSendEmail && (
+                    {canEdit && (
                       <td className="px-3 py-3 text-center">
                         <input
                           type="checkbox"
@@ -521,74 +768,178 @@ export default function SurveysPage() {
                         />
                       </td>
                     )}
-                    <td className="px-4 py-3 font-bold text-slate-900 whitespace-nowrap">
-                      <Link to={`/companies/${inv.company_id}`} className="hover:text-blue-700 hover:underline">
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <Link
+                        to={`/companies/${inv.company_id}`}
+                        className="font-bold text-slate-900 hover:text-blue-700 hover:underline"
+                      >
                         {inv.company_name}
                       </Link>
+                      <div className="mt-0.5 space-y-0.5 text-[11px] text-slate-500">
+                        {inv.company_phone && (
+                          <div className="flex items-center gap-1 font-mono text-slate-700">
+                            <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{inv.company_phone}</span>
+                          </div>
+                        )}
+                        <div className="font-mono max-w-[210px] truncate" title={displayEmail}>
+                          {displayEmail || <span className="text-zinc-400 font-sans">이메일 미등록</span>}
+                        </div>
+                      </div>
                     </td>
+
+                    {/* 진행단계 (메일발송 -> 전화통화 -> 접수확인 -> 설문완료) */}
                     <td className="px-3 py-3 whitespace-nowrap">
-                      <span
-                        className={`inline-flex px-2.5 py-0.5 rounded-full font-semibold whitespace-nowrap ${
-                          inv.status === 'SUBMITTED'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {inv.status === 'SUBMITTED' ? '응답 완료' : '응답 대기'}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      {!inv.has_valid_email ? (
-                        <span className="inline-flex px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 font-medium">
-                          이메일 없음
-                        </span>
-                      ) : inv.email_status === 'SENT' ? (
-                        <div className="space-y-0.5">
-                          <span className="inline-flex px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold">
-                            발송 완료 ({inv.email_send_count}회)
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full border font-bold ${stageMeta.badge}`}
+                          >
+                            {stageMeta.label}
                           </span>
-                          {inv.last_sent_at && (
-                            <div className="text-[10px] text-slate-400 font-mono">{fmtShortDate(inv.last_sent_at)}</div>
+                          {inv.email_status === 'SENT' && (
+                            <span className="text-[10px] text-blue-700 font-semibold">
+                              메일 {inv.email_send_count}회
+                            </span>
+                          )}
+                          {inv.email_status === 'FAILED' && (
+                            <span
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-semibold cursor-help"
+                              title={inv.last_email_error || '메일 발송 실패'}
+                            >
+                              발송실패
+                            </span>
                           )}
                         </div>
-                      ) : inv.email_status === 'FAILED' ? (
-                        <span
-                          className="inline-flex px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-semibold cursor-help"
-                          title={inv.last_email_error || '발송 실패'}
-                        >
-                          발송 실패
-                        </span>
-                      ) : (
-                        <span className="inline-flex px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">
-                          미발송
-                        </span>
-                      )}
+                        <div className="flex items-center gap-1 text-[10px]">
+                          {['메일', '통화', '접수', '완료'].map((lbl, idx) => (
+                            <div key={lbl} className="flex items-center gap-1">
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-semibold ${
+                                  stepDone[idx]
+                                    ? idx === 0
+                                      ? 'bg-blue-600 text-white'
+                                      : idx === 1
+                                      ? 'bg-amber-500 text-white'
+                                      : idx === 2
+                                      ? 'bg-purple-600 text-white'
+                                      : 'bg-emerald-600 text-white'
+                                    : 'bg-slate-100 text-slate-400'
+                                }`}
+                              >
+                                {lbl}
+                              </span>
+                              {idx < 3 && <span className="text-slate-300">→</span>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     </td>
-                    <td className="px-3 py-3 text-slate-600 max-w-[220px] truncate">
-                      {inv.response ? (
-                        <>
-                          <span className="font-semibold text-blue-700">
-                            {a.q16_program_interest || inv.response.program_interest}
+
+                    {/* 전화통화 체크 */}
+                    <td className="px-3 py-3 text-center whitespace-nowrap">
+                      <label className="inline-flex flex-col items-center gap-0.5 cursor-pointer select-none">
+                        <div className="flex items-center gap-1">
+                          {isRowSaving ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={Boolean(inv.phone_called)}
+                              disabled={!canEdit}
+                              onChange={(e) =>
+                                handleQuickProgressToggle(inv, { phone_called: e.target.checked })
+                              }
+                              className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 disabled:opacity-50"
+                            />
+                          )}
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              inv.phone_called ? 'text-amber-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {inv.phone_called ? '통화완료' : '미통화'}
                           </span>
-                          {' · '}
-                          {(a.q14_2_planned_regions || inv.response.target_regions || []).join(', ') || '-'}
-                        </>
-                      ) : (
-                        <span className="text-slate-400">-</span>
-                      )}
+                        </div>
+                        {inv.phone_called_at && (
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {fmtShortDate(inv.phone_called_at)}
+                          </span>
+                        )}
+                      </label>
                     </td>
-                    <td className="px-3 py-3 text-slate-600 max-w-[220px] truncate" title={displayEmail}>
-                      {inv.response ? (
-                        <span>
-                          {a.q3_1_name || inv.response.respondent_name} ({a.q3_5_mobile || inv.response.respondent_phone || '-'})
-                        </span>
-                      ) : (
-                        <span className="text-slate-500 font-mono text-[11px]">{displayEmail || '-'}</span>
-                      )}
+
+                    {/* 접수확인 체크 */}
+                    <td className="px-3 py-3 text-center whitespace-nowrap">
+                      <label className="inline-flex flex-col items-center gap-0.5 cursor-pointer select-none">
+                        <div className="flex items-center gap-1">
+                          {isRowSaving ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={Boolean(inv.receipt_confirmed)}
+                              disabled={!canEdit}
+                              onChange={(e) =>
+                                handleQuickProgressToggle(inv, { receipt_confirmed: e.target.checked })
+                              }
+                              className="w-4 h-4 rounded border-slate-300 text-purple-600 focus:ring-purple-500 disabled:opacity-50"
+                            />
+                          )}
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              inv.receipt_confirmed ? 'text-purple-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {inv.receipt_confirmed ? '접수확인' : '미확인'}
+                          </span>
+                        </div>
+                        {inv.receipt_confirmed_at && (
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {fmtShortDate(inv.receipt_confirmed_at)}
+                          </span>
+                        )}
+                      </label>
                     </td>
+
+                    {/* 통화·진행내용 메모 */}
+                    <td className="px-3 py-3 max-w-[260px]">
+                      <button
+                        type="button"
+                        onClick={() => openMemoModal(inv)}
+                        className={`w-full text-left p-2 rounded-lg border transition-colors ${
+                          inv.progress_memo
+                            ? 'bg-amber-50/60 border-amber-200 hover:bg-amber-50 text-slate-700'
+                            : 'bg-slate-50/80 border-dashed border-slate-300 hover:bg-slate-100 text-slate-400'
+                        }`}
+                        title={inv.progress_memo || '클릭하여 통화·진행내용 메모 작성'}
+                      >
+                        <div className="flex items-start gap-1.5">
+                          <MessageSquareText className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
+                          <div className="min-w-0 flex-1">
+                            {inv.progress_memo ? (
+                              <div className="line-clamp-2 whitespace-pre-wrap break-words text-[11px] leading-snug text-slate-700">
+                                {inv.progress_memo}
+                              </div>
+                            ) : (
+                              <span className="text-[11px]">
+                                {canEdit ? '+ 통화·진행 메모 입력' : '메모 없음'}
+                              </span>
+                            )}
+                            {inv.progress_updated_at && inv.progress_memo && (
+                              <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                                {fmtShortDate(inv.progress_updated_at)}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    </td>
+
+                    {/* 조회 및 발송 액션 */}
                     <td className="px-3 py-3 whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1.5">
-                        {canSendEmail && inv.has_valid_email && (
+                        {canEdit && inv.has_valid_email && (
                           <button
                             onClick={() => openSingleEmailModal(inv)}
                             className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold whitespace-nowrap shrink-0"
@@ -624,7 +975,7 @@ export default function SurveysPage() {
                           to={`/companies/${inv.company_id}`}
                           className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium whitespace-nowrap shrink-0"
                         >
-                          <FileText className="w-3 h-3 shrink-0" /> 기업정보
+                          <FileText className="w-3 h-3 shrink-0" /> 기업
                         </Link>
                         <button
                           onClick={() => copyText(String(inv.id), inv.survey_url)}
@@ -640,7 +991,7 @@ export default function SurveysPage() {
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium whitespace-nowrap shrink-0"
                         >
-                          설문열기 <ExternalLink className="w-3 h-3" />
+                          설문 <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
                     </td>
@@ -651,6 +1002,148 @@ export default function SurveysPage() {
           </table>
         </div>
       </div>
+
+      {/* 통화내용 · 진행관리 메모 모달 */}
+      {memoTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden">
+            <div className="bg-brand-800 text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-1.5">
+                  <PhoneCall className="w-4 h-4 text-blue-200" />
+                  {memoTarget.company_name} — 설문진행 · 통화내용 메모
+                </h2>
+                <p className="text-[11px] text-blue-200 mt-0.5 font-mono">
+                  전화: {memoTarget.company_phone || '미등록'} · 메일: {memoTarget.company_email || memoTarget.respondent_email || '미등록'}
+                </p>
+              </div>
+              <button onClick={() => setMemoTarget(null)} className="p-1.5 rounded-lg hover:bg-white/15">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {/* 진행단계 시각화 */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                {[
+                  { label: '1. 메일발송', done: memoTarget.email_status === 'SENT', cls: 'bg-blue-600 text-white' },
+                  { label: '2. 전화통화', done: memoPhoneCalled, cls: 'bg-amber-500 text-white' },
+                  { label: '3. 접수확인', done: memoReceiptConfirmed, cls: 'bg-purple-600 text-white' },
+                  { label: '4. 설문완료', done: memoTarget.status === 'SUBMITTED', cls: 'bg-emerald-600 text-white' },
+                ].map((s, idx) => (
+                  <div key={s.label} className="flex items-center gap-1.5">
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-bold whitespace-nowrap ${
+                        s.done ? s.cls : 'bg-white border border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      {s.label}
+                    </span>
+                    {idx < 3 && <ArrowRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
+                  </div>
+                ))}
+              </div>
+
+              {/* 전화통화 & 접수확인 체크박스 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex items-center gap-2.5 p-3 rounded-xl border border-amber-200 bg-amber-50/50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={memoPhoneCalled}
+                    disabled={!canEdit}
+                    onChange={(e) => setMemoPhoneCalled(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-amber-600"
+                  />
+                  <div>
+                    <div className="font-bold text-slate-900">전화통화 완료</div>
+                    <div className="text-[11px] text-slate-500">담당자 또는 대표번호 통화 여부</div>
+                  </div>
+                </label>
+                <label className="flex items-center gap-2.5 p-3 rounded-xl border border-purple-200 bg-purple-50/50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={memoReceiptConfirmed}
+                    disabled={!canEdit}
+                    onChange={(e) => setMemoReceiptConfirmed(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-purple-600"
+                  />
+                  <div>
+                    <div className="font-bold text-slate-900">담당자 접수확인</div>
+                    <div className="text-[11px] text-slate-500">설문 메일 수신·담당자 전달 확인</div>
+                  </div>
+                </label>
+              </div>
+
+              {/* 빠른 입력 버튼 */}
+              {canEdit && (
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-slate-600">빠른 통화결과 추가 (클릭 시 시간과 함께 입력)</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_MEMO_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => appendQuickChip(chip)}
+                        className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-100 hover:text-blue-800 text-slate-700 font-medium transition-colors"
+                      >
+                        + {chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 메모 입력창 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-bold text-slate-800">통화내용 · 진행내용 메모</label>
+                  {memoTarget.progress_updated_at && (
+                    <span className="text-[11px] text-slate-400">
+                      최근 수정: {memoTarget.progress_updated_by} ({fmtShortDate(memoTarget.progress_updated_at)})
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  rows={6}
+                  value={memoText}
+                  disabled={!canEdit}
+                  onChange={(e) => setMemoText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canEdit) {
+                      e.preventDefault();
+                      handleSaveMemoModal();
+                    }
+                  }}
+                  placeholder="예: [12-30 14:20] 마케팅팀 김과장 통화, 설문 메일 정상 수신 확인. 이번 주 금요일까지 응답 예정."
+                  className="w-full px-3 py-2.5 border border-slate-300 rounded-xl leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
+              <span className="text-slate-400">{canEdit ? 'Ctrl + Enter로 빠르게 저장할 수 있습니다.' : '열람 전용 계정입니다.'}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setMemoTarget(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
+                >
+                  닫기
+                </button>
+                {canEdit && (
+                  <button
+                    onClick={handleSaveMemoModal}
+                    disabled={memoSaving}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white font-bold disabled:opacity-40"
+                  >
+                    {memoSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    저장하기
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 설문 메일 자동 발송 & 이력 모달 */}
       {activeSurveyId && (
@@ -683,7 +1176,7 @@ export default function SurveysPage() {
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              현재 등록된 <strong className="text-rose-700">{submittedCount}개사</strong>의 설문 응답 결과를 모두 삭제하고,
+              현재 등록된 <strong className="text-rose-700">{stageStats.submitted}개사</strong>의 설문 응답 결과를 모두 삭제하고,
               전체 {invitations.length}개사를 <strong>응답 대기(PENDING)</strong> 상태로 초기화합니다.
               <br />
               <span className="text-slate-500">※ 기업 마스터 DB와 기업별 고유 설문 링크는 그대로 유지됩니다.</span>
