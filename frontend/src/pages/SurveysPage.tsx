@@ -5,12 +5,10 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  ClipboardCheck,
   Copy,
   ExternalLink,
   Eye,
   FileBarChart2,
-  FileText,
   History,
   Loader2,
   Mail,
@@ -721,11 +719,11 @@ export default function SurveysPage() {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1260px] text-xs text-left">
+          <table className="w-full min-w-[980px] text-xs text-left border-collapse">
             <thead className="bg-slate-50 text-slate-600 border-b">
               <tr>
                 {canEdit && (
-                  <th className="px-3 py-3 w-10 text-center">
+                  <th className="px-2 py-2.5 w-8 text-center">
                     <input
                       type="checkbox"
                       checked={allVisibleSelected}
@@ -735,15 +733,15 @@ export default function SurveysPage() {
                     />
                   </th>
                 )}
-                <th className="px-3 py-3 whitespace-nowrap">기업명</th>
-                <th className="px-2.5 py-3 text-center whitespace-nowrap bg-blue-50/50 text-blue-800">1. 메일발송</th>
-                <th className="px-2.5 py-3 text-center whitespace-nowrap bg-amber-50/50 text-amber-800">2. 전화통화</th>
-                <th className="px-2.5 py-3 text-center whitespace-nowrap bg-purple-50/50 text-purple-800">3. 접수확인</th>
-                <th className="px-2.5 py-3 text-center whitespace-nowrap bg-emerald-50/50 text-emerald-800">4. 설문완료</th>
-                <th className="px-3 py-3 whitespace-nowrap">전화번호</th>
-                <th className="px-3 py-3 whitespace-nowrap">기업 이메일</th>
-                <th className="px-3 py-3 whitespace-nowrap min-w-[230px]">메모</th>
-                <th className="px-3 py-3 text-center whitespace-nowrap">조회 및 발송</th>
+                <th className="px-2.5 py-2.5 w-[130px] whitespace-nowrap">기업명</th>
+                <th className="px-1.5 py-2.5 w-[64px] text-center whitespace-nowrap bg-blue-50/50 text-blue-800">메일발송</th>
+                <th className="px-1.5 py-2.5 w-[64px] text-center whitespace-nowrap bg-amber-50/50 text-amber-800">전화통화</th>
+                <th className="px-1.5 py-2.5 w-[64px] text-center whitespace-nowrap bg-purple-50/50 text-purple-800">접수확인</th>
+                <th className="px-1.5 py-2.5 w-[64px] text-center whitespace-nowrap bg-emerald-50/50 text-emerald-800">설문완료</th>
+                <th className="px-2 py-2.5 w-[128px] whitespace-nowrap">전화번호</th>
+                <th className="px-2 py-2.5 w-[160px] whitespace-nowrap">기업 이메일</th>
+                <th className="px-2 py-2.5 min-w-[175px] whitespace-nowrap">메모</th>
+                <th className="px-2 py-2.5 w-[168px] text-center whitespace-nowrap">조회 및 발송</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -757,7 +755,7 @@ export default function SurveysPage() {
                 return (
                   <tr key={inv.id} className="hover:bg-blue-50/30 align-middle">
                     {canEdit && (
-                      <td className="px-3 py-2.5 text-center">
+                      <td className="px-2 py-2 text-center">
                         <input
                           type="checkbox"
                           checked={selectedSet.has(inv.id)}
@@ -768,18 +766,19 @@ export default function SurveysPage() {
                       </td>
                     )}
 
-                    {/* 기업명 */}
-                    <td className="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">
+                    {/* 기업명 (클릭 시 기업 세부정보 이동) */}
+                    <td className="px-2.5 py-2 max-w-[135px]">
                       <Link
                         to={`/companies/${inv.company_id}`}
-                        className="hover:text-blue-700 hover:underline"
+                        title={`${inv.company_name} (클릭하여 기업 세부정보 보기)`}
+                        className="block font-bold text-slate-900 hover:text-blue-700 hover:underline truncate"
                       >
                         {inv.company_name}
                       </Link>
                     </td>
 
                     {/* 1. 메일발송 체크박스 */}
-                    <td className="px-2.5 py-2.5 text-center whitespace-nowrap bg-blue-50/20">
+                    <td className="px-1.5 py-2 text-center whitespace-nowrap bg-blue-50/20">
                       <div className="inline-flex flex-col items-center gap-0.5">
                         <input
                           type="checkbox"
@@ -807,8 +806,8 @@ export default function SurveysPage() {
                             실패
                           </span>
                         ) : emailSent ? (
-                          <span className="text-[10px] text-blue-700 font-mono">
-                            {inv.last_sent_at ? fmtShortDate(inv.last_sent_at) : `${inv.email_send_count}회`}
+                          <span className="text-[10px] text-blue-700 font-mono" title={inv.last_sent_at ? fmtShortDate(inv.last_sent_at) : ''}>
+                            {inv.email_send_count}회
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-400">미발송</span>
@@ -817,7 +816,7 @@ export default function SurveysPage() {
                     </td>
 
                     {/* 2. 전화통화 체크박스 */}
-                    <td className="px-2.5 py-2.5 text-center whitespace-nowrap bg-amber-50/20">
+                    <td className="px-1.5 py-2 text-center whitespace-nowrap bg-amber-50/20">
                       <label className="inline-flex flex-col items-center gap-0.5 cursor-pointer select-none">
                         {isRowSaving ? (
                           <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
@@ -833,21 +832,18 @@ export default function SurveysPage() {
                           />
                         )}
                         <span
-                          className={`text-[10px] font-mono ${
-                            inv.phone_called ? 'text-amber-700 font-semibold' : 'text-slate-400 font-sans'
+                          title={inv.phone_called_at ? fmtShortDate(inv.phone_called_at) : ''}
+                          className={`text-[10px] ${
+                            inv.phone_called ? 'text-amber-700 font-semibold' : 'text-slate-400'
                           }`}
                         >
-                          {inv.phone_called
-                            ? inv.phone_called_at
-                              ? fmtShortDate(inv.phone_called_at)
-                              : '완료'
-                            : '-'}
+                          {inv.phone_called ? '완료' : '-'}
                         </span>
                       </label>
                     </td>
 
                     {/* 3. 접수확인 체크박스 */}
-                    <td className="px-2.5 py-2.5 text-center whitespace-nowrap bg-purple-50/20">
+                    <td className="px-1.5 py-2 text-center whitespace-nowrap bg-purple-50/20">
                       <label className="inline-flex flex-col items-center gap-0.5 cursor-pointer select-none">
                         {isRowSaving ? (
                           <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
@@ -863,21 +859,18 @@ export default function SurveysPage() {
                           />
                         )}
                         <span
-                          className={`text-[10px] font-mono ${
-                            inv.receipt_confirmed ? 'text-purple-700 font-semibold' : 'text-slate-400 font-sans'
+                          title={inv.receipt_confirmed_at ? fmtShortDate(inv.receipt_confirmed_at) : ''}
+                          className={`text-[10px] ${
+                            inv.receipt_confirmed ? 'text-purple-700 font-semibold' : 'text-slate-400'
                           }`}
                         >
-                          {inv.receipt_confirmed
-                            ? inv.receipt_confirmed_at
-                              ? fmtShortDate(inv.receipt_confirmed_at)
-                              : '확인'
-                            : '-'}
+                          {inv.receipt_confirmed ? '확인' : '-'}
                         </span>
                       </label>
                     </td>
 
                     {/* 4. 설문완료 체크박스 */}
-                    <td className="px-2.5 py-2.5 text-center whitespace-nowrap bg-emerald-50/20">
+                    <td className="px-1.5 py-2 text-center whitespace-nowrap bg-emerald-50/20">
                       <div className="inline-flex flex-col items-center gap-0.5">
                         <input
                           type="checkbox"
@@ -891,40 +884,40 @@ export default function SurveysPage() {
                           className="w-4 h-4 rounded border-slate-300 accent-emerald-600 cursor-pointer"
                         />
                         <span
-                          className={`text-[10px] font-mono ${
-                            isSubmitted ? 'text-emerald-700 font-semibold' : 'text-slate-400 font-sans'
+                          title={inv.submitted_at ? fmtShortDate(inv.submitted_at) : ''}
+                          className={`text-[10px] ${
+                            isSubmitted ? 'text-emerald-700 font-semibold' : 'text-slate-400'
                           }`}
                         >
-                          {isSubmitted
-                            ? inv.submitted_at
-                              ? fmtShortDate(inv.submitted_at)
-                              : '완료'
-                            : '대기'}
+                          {isSubmitted ? '완료' : '대기'}
                         </span>
                       </div>
                     </td>
 
                     {/* 전화번호 */}
-                    <td className="px-3 py-2.5 whitespace-nowrap">
+                    <td className="px-2 py-2 max-w-[132px]">
                       {inv.company_phone ? (
-                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-700">
+                        <div
+                          className="flex items-center gap-1 font-mono text-[11px] text-slate-700 truncate"
+                          title={inv.company_phone}
+                        >
                           <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                          {inv.company_phone}
-                        </span>
+                          <span className="truncate">{inv.company_phone}</span>
+                        </div>
                       ) : (
                         <span className="text-slate-400">-</span>
                       )}
                     </td>
 
                     {/* 기업 이메일 */}
-                    <td className="px-3 py-2.5 max-w-[200px] truncate" title={displayEmail}>
-                      <span className="font-mono text-[11px] text-slate-600">
+                    <td className="px-2 py-2 max-w-[165px]" title={displayEmail}>
+                      <div className="font-mono text-[11px] text-slate-600 truncate">
                         {displayEmail || '-'}
-                      </span>
+                      </div>
                     </td>
 
                     {/* 메모 (인라인 즉시 입력 + 상세 모달 확장) */}
-                    <td className="px-3 py-2.5 min-w-[230px]">
+                    <td className="px-2 py-2 min-w-[175px]">
                       <div className="flex items-center gap-1">
                         <input
                           type="text"
@@ -939,36 +932,36 @@ export default function SurveysPage() {
                               e.currentTarget.blur();
                             }
                           }}
-                          placeholder={canEdit ? '통화·진행 메모 입력 후 Enter...' : '-'}
+                          placeholder={canEdit ? '메모 입력 후 Enter' : '-'}
                           title={inv.progress_memo || ''}
-                          className={`w-full px-2.5 py-1.5 rounded-lg border text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50 ${
+                          className={`w-full px-2 py-1 rounded-md border text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50 ${
                             inv.progress_memo
                               ? 'border-amber-200 bg-amber-50/50 text-slate-800'
                               : 'border-slate-200 bg-white text-slate-700'
                           }`}
                         />
                         {savedMemoId === inv.id ? (
-                          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         ) : (
                           <button
                             type="button"
                             onClick={() => openMemoModal(inv)}
                             title="상세 통화메모 · 빠른입력 모달 열기"
-                            className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-800 shrink-0"
+                            className="p-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-800 shrink-0"
                           >
-                            <Maximize2 className="w-3.5 h-3.5" />
+                            <Maximize2 className="w-3 h-3" />
                           </button>
                         )}
                       </div>
                     </td>
 
-                    {/* 조회 및 발송 액션 */}
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-1.5">
+                    {/* 조회 및 발송 액션 (대리입력 · 기업 버튼 제거하여 가로폭 최적화) */}
+                    <td className="px-2 py-2 whitespace-nowrap">
+                      <div className="flex items-center justify-center gap-1">
                         {canEdit && inv.has_valid_email && (
                           <button
                             onClick={() => openSingleEmailModal(inv)}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold whitespace-nowrap shrink-0"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold whitespace-nowrap shrink-0"
                             title={`${inv.company_name}에 설문 메일 발송`}
                           >
                             <Mail className="w-3 h-3 shrink-0" /> {emailSent ? '재발송' : '메일'}
@@ -977,35 +970,15 @@ export default function SurveysPage() {
                         {inv.response && (
                           <button
                             onClick={() => setPreviewInv(inv)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap shrink-0"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                            title="응답 결과 조회 및 삭제"
                           >
-                            <Eye className="w-3 h-3 shrink-0" /> 빠른조회
+                            <Eye className="w-3 h-3 shrink-0" /> 조회
                           </button>
                         )}
-                        {inv.response && me?.role === 'ADMIN' && (
-                          <button
-                            onClick={() => handleDeleteSingleResponse(inv)}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold whitespace-nowrap shrink-0"
-                            title="개별 설문 응답 삭제"
-                          >
-                            <Trash2 className="w-3 h-3 shrink-0" /> 삭제
-                          </button>
-                        )}
-                        <Link
-                          to={`/companies/${inv.company_id}/survey`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-brand-700 hover:bg-brand-800 text-white font-semibold whitespace-nowrap shrink-0"
-                        >
-                          <ClipboardCheck className="w-3 h-3 shrink-0" /> {inv.response ? '상세·수정' : '대리입력'}
-                        </Link>
-                        <Link
-                          to={`/companies/${inv.company_id}`}
-                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium whitespace-nowrap shrink-0"
-                        >
-                          <FileText className="w-3 h-3 shrink-0" /> 기업
-                        </Link>
                         <button
                           onClick={() => copyText(String(inv.id), inv.survey_url)}
-                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium whitespace-nowrap shrink-0"
                           title={inv.survey_url}
                         >
                           {copiedId === String(inv.id) ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
@@ -1015,7 +988,8 @@ export default function SurveysPage() {
                           href={`/s/${inv.token}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-medium whitespace-nowrap shrink-0"
+                          title="기업 전용 설문 열기"
                         >
                           설문 <ExternalLink className="w-3 h-3" />
                         </a>
