@@ -102,6 +102,16 @@ export interface CompanySurveySummary {
   response: SurveyResponseData | null;
 }
 
+export interface FinancialYearRecord {
+  year: number;
+  revenue_krw_million?: number | null;
+  operating_profit_krw_million?: number | null;
+  revenue_range?: string;
+  employee_count?: number | null;
+  sleeptech_employee_count?: number | null;
+  source?: string;
+}
+
 export interface Company {
   id: number;
   seq_no: number | null;
@@ -114,7 +124,13 @@ export interface Company {
   founded_year: number | null;
   company_size: string;
   employee_count: number | null;
+  sleeptech_employee_count?: number | null;
   revenue_krw_million: number | null;
+  tax_status?: string;
+  tax_type?: string;
+  nts_checked_at?: string | null;
+  corp_cls?: string;
+  financial_history?: FinancialYearRecord[];
   website: string;
   company_phone: string;
   company_email: string;

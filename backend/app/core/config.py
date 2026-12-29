@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     kipris_api_key: str = ""
     ntis_api_key: str = ""
     nts_businessman_api_key: str = ""
+    data_go_kr_api_key: str = ""
     opendart_api_key: str = ""
     dart_api_key: str = ""
 
@@ -58,6 +59,10 @@ class Settings(BaseSettings):
     @property
     def effective_opendart_key(self) -> str:
         return (self.opendart_api_key or self.dart_api_key or "").strip()
+
+    @property
+    def effective_data_go_kr_key(self) -> str:
+        return (self.data_go_kr_api_key or self.nts_businessman_api_key or "").strip()
 
     @property
     def effective_smtp_from_email(self) -> str:

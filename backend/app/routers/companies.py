@@ -46,6 +46,14 @@ from app.services.nts_service import (
     normalize_brn_digits,
 )
 from app.services.opendart_service import apply_opendart_to_company, fetch_opendart_company_info
+from app.services.public_data_service import (
+    extract_address_from_homepage,
+    fetch_fsc_corp_info,
+    fetch_nps_workplace_info,
+    is_detailed_address,
+    merge_financial_history,
+    sync_company_latest_metrics_from_history,
+)
 from app.services.scoring_service import compute_global_fit_score
 
 settings = get_settings()
@@ -110,6 +118,7 @@ def list_companies(
                 Company.main_products.ilike(like),
                 Company.region_sido.ilike(like),
                 Company.region_sigungu.ilike(like),
+                Company.address.ilike(like),
                 Company.data_source.ilike(like),
                 Company.certifications.ilike(like),
             )
@@ -152,6 +161,16 @@ def list_companies(
             results = [c for c in results if not (c.website or "").strip()]
         elif missing_field == "ceo":
             results = [c for c in results if not (c.ceo_name or "").strip()]
+        elif missing_field == "address":
+            results = [c for c in results if not is_detailed_address(c.address)]
+        elif missing_field == "financials":
+            results = [
+                c
+                for c in results
+                if not (c.financial_history or [])
+                and c.revenue_krw_million is None
+                and c.employee_count is None
+            ]
         elif missing_field == "needs_review":
             results = [c for c in results if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
         elif missing_field == "inactive":
@@ -175,6 +194,14 @@ def get_companies_quality_summary(
         "missing_phone": sum(1 for c in all_c if not (c.company_phone or c.contact_phone or "").strip()),
         "missing_website": sum(1 for c in all_c if not (c.website or "").strip()),
         "missing_ceo": sum(1 for c in all_c if not (c.ceo_name or "").strip()),
+        "missing_address": sum(1 for c in all_c if not is_detailed_address(c.address)),
+        "missing_financials": sum(
+            1
+            for c in all_c
+            if not (c.financial_history or [])
+            and c.revenue_krw_million is None
+            and c.employee_count is None
+        ),
         "needs_review": sum(1 for c in all_c if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")),
         "inactive": sum(1 for c in all_c if c.activity_status in ("INACTIVE", "NON_SLEEPTECH")),
         "nts_configured": bool(settings.nts_businessman_api_key),
@@ -196,6 +223,8 @@ def run_companies_batch_enrich(
     company_ids = payload.get("company_ids") or []
     run_nts = bool(payload.get("run_nts_status", True))
     run_opendart = bool(payload.get("run_opendart", False))
+    run_financials = bool(payload.get("run_financials", False))
+    run_address = bool(payload.get("run_address", False))
     run_hp = bool(payload.get("run_homepage", False))
     run_kipris = bool(payload.get("run_kipris", False))
     run_ntis = bool(payload.get("run_ntis", False))
@@ -211,6 +240,8 @@ def run_companies_batch_enrich(
         company_ids=company_ids,
         run_nts_status=run_nts,
         run_opendart=run_opendart,
+        run_financials=run_financials,
+        run_address=run_address,
         run_homepage=run_hp,
         run_kipris=run_kipris,
         run_ntis=run_ntis,
@@ -223,7 +254,7 @@ def run_companies_batch_enrich(
         "BATCH_ENRICH",
         "Company",
         job["job_id"],
-        f"범위={scope}, 국세청={run_nts}, OpenDART={run_opendart}, 홈페이지={run_hp}, KIPRIS={run_kipris}, NTIS={run_ntis}, AI={run_ai}",
+        f"범위={scope}, 국세청={run_nts}, OpenDART={run_opendart}, 3개년재무인원={run_financials}, 전체주소={run_address}, 홈페이지={run_hp}, KIPRIS={run_kipris}, NTIS={run_ntis}, AI={run_ai}",
         request,
     )
     return job
@@ -434,8 +465,12 @@ def update_company(
         updates["name"] = clean_company_display_name(updates["name"])
     if "business_reg_no" in updates and updates["business_reg_no"] == "":
         updates["business_reg_no"] = None
+    if "financial_history" in updates and updates["financial_history"] is not None:
+        updates["financial_history"] = merge_financial_history([], updates["financial_history"])
     for k, v in updates.items():
         setattr(company, k, v)
+    if "financial_history" in updates and updates["financial_history"]:
+        sync_company_latest_metrics_from_history(company)
     company.global_fit_score = compute_global_fit_score(company)
     db.commit()
     db.refresh(company)
@@ -808,6 +843,92 @@ def verify_company_opendart(
         )
     return {
         "opendart": info,
+        "company": _serialize_company(company),
+    }
+
+
+@router.post("/{company_id}/enrich-address")
+def enrich_company_address(
+    company_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """단건 기업 전체주소 자동 최신화 (OpenDART -> 국민연금/금융위 공공API -> 홈페이지 하단 주소 추출)."""
+    from app.services.master_import_service import parse_region
+
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    found_addr = ""
+    found_src = ""
+    sido = ""
+    sigungu = ""
+
+    # 1) OpenDART 공식 주소
+    if settings.effective_opendart_key:
+        dinfo = fetch_opendart_company_info(company.name)
+        if dinfo.get("found") and is_detailed_address(dinfo.get("adres")):
+            found_addr = dinfo["adres"]
+            found_src = "OpenDART"
+            sido, sigungu, _ = parse_region(found_addr)
+
+    # 2) 공공데이터 국민연금 / 금융위
+    if not found_addr:
+        nps = fetch_nps_workplace_info(company.name, company.business_reg_no)
+        if nps.get("found") and nps.get("address"):
+            found_addr = nps["address"]
+            found_src = "국민연금"
+            sido, sigungu, _ = parse_region(found_addr)
+    if not found_addr:
+        fsc = fetch_fsc_corp_info(company.name, company.business_reg_no)
+        if fsc.get("found") and fsc.get("address"):
+            found_addr = fsc["address"]
+            found_src = "금융위(공공)"
+            sido, sigungu, _ = parse_region(found_addr)
+
+    # 3) 홈페이지 하단 주소 자동 추출
+    if not found_addr and company.website:
+        hp = extract_address_from_homepage(company.website)
+        if hp.get("found") and hp.get("address"):
+            found_addr = hp["address"]
+            found_src = "홈페이지"
+            sido = hp.get("region_sido", "")
+            sigungu = hp.get("region_sigungu", "")
+
+    if found_addr:
+        company.address = found_addr
+        if sido and sido != "미확인":
+            company.region_sido = sido
+        if sigungu:
+            company.region_sigungu = sigungu
+        db.commit()
+        db.refresh(company)
+        record_audit(
+            db,
+            current_user,
+            "ENRICH_ADDRESS",
+            "Company",
+            str(company.id),
+            f"{company.name}: {found_addr} ({found_src})",
+            request,
+        )
+
+    return {
+        "found": bool(found_addr),
+        "address": found_addr,
+        "source": found_src,
         "company": _serialize_company(company),
     }
 

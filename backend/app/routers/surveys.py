@@ -51,6 +51,7 @@ from app.services.master_import_service import (
     normalize_company_name,
     parse_region,
 )
+from app.services.public_data_service import sync_financials_from_survey_answers
 from app.services.scoring_service import compute_global_fit_score
 
 settings = get_settings()
@@ -331,6 +332,8 @@ def _sync_company_from_response(
         company.target_countries = ", ".join(resp.target_regions)
     if resp.program_interest:
         company.international_interest = resp.program_interest
+    if ans:
+        sync_financials_from_survey_answers(company, ans)
     if resp.sleeptech_activity_confirmed and company.activity_status in ("UNVERIFIED", "NEEDS_REVIEW"):
         company.activity_status = "ACTIVE_SLEEPTECH"
         chk = dict(company.evidence_checklist or {})

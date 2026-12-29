@@ -25,6 +25,18 @@ def _ensure_company_json_columns() -> None:
                 conn.execute(text("ALTER TABLE companies ADD COLUMN patent_records JSON DEFAULT '[]'"))
             if "rnd_records" not in existing_cols:
                 conn.execute(text("ALTER TABLE companies ADD COLUMN rnd_records JSON DEFAULT '[]'"))
+            if "sleeptech_employee_count" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN sleeptech_employee_count INTEGER"))
+            if "tax_status" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN tax_status VARCHAR(40) DEFAULT ''"))
+            if "tax_type" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN tax_type VARCHAR(120) DEFAULT ''"))
+            if "nts_checked_at" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN nts_checked_at TIMESTAMP"))
+            if "corp_cls" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN corp_cls VARCHAR(60) DEFAULT ''"))
+            if "financial_history" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN financial_history JSON DEFAULT '[]'"))
         if "survey_invitations" in table_names:
             inv_cols = {c["name"] for c in insp.get_columns("survey_invitations")}
             if "email_status" not in inv_cols:

@@ -396,7 +396,47 @@ def test_full_sleeptech_workflow():
         assert dart_dummy.region_sido == "충남"
         assert dart_dummy.founded_year == 1998
         assert dart_dummy.revenue_krw_million == 584000
+        assert dart_dummy.corp_cls == "외감·기타법인"
         assert any(s.get("channel") == "공시(DART)" for s in dart_dummy.discovery_sources)
+
+        # 14. 세무정보 + 3개년 매출액·영업이익·인원 표 + 전체주소 품질 집계 검증
+        from app.services.public_data_service import is_detailed_address, merge_financial_history
+
+        assert is_detailed_address("충청남도") is False
+        assert is_detailed_address("충청남도 천안시 서북구 성거읍 정자1길 10") is True
+
+        merged_fin = merge_financial_history(
+            [{"year": 2023, "revenue_krw_million": 120000, "source": "OpenDART"}],
+            [
+                {"year": 2023, "employee_count": 300, "source": "국민연금"},
+                {"year": 2024, "revenue_krw_million": 150000, "operating_profit_krw_million": 18000, "employee_count": 340, "source": "OpenDART"},
+            ],
+        )
+        assert len(merged_fin) == 2
+        assert merged_fin[0]["revenue_krw_million"] == 120000 and merged_fin[0]["employee_count"] == 300
+        assert merged_fin[1]["operating_profit_krw_million"] == 18000
+
+        patch_fin = client.patch(
+            f"/api/companies/{first_c['id']}",
+            json={
+                "tax_status": "계속사업자",
+                "tax_type": "부가가치세 일반과세자",
+                "corp_cls": "외감·기타법인",
+                "address": "충청남도 천안시 서북구 성거읍 정자1길 10",
+                "financial_history": merged_fin,
+            },
+            headers=admin_hdr,
+        )
+        assert patch_fin.status_code == 200, patch_fin.text
+        pf_data = patch_fin.json()
+        assert pf_data["tax_status"] == "계속사업자"
+        assert pf_data["tax_type"] == "부가가치세 일반과세자"
+        assert pf_data["revenue_krw_million"] == 150000
+        assert pf_data["employee_count"] == 340
+        assert len(pf_data["financial_history"]) == 2
+
+        qsum2 = client.get("/api/companies/quality-summary", headers=admin_hdr).json()
+        assert "missing_address" in qsum2 and "missing_financials" in qsum2
 
 
 def test_survey_email_automation(monkeypatch):

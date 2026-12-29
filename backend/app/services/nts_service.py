@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import re
 import urllib.parse
 from typing import Any
@@ -90,6 +90,9 @@ def apply_nts_status_to_company(company: Company, item: dict[str, Any]) -> str:
     tax_type = item.get("tax_type", "")
     end_dt = item.get("end_dt", "")
     today = datetime.now().strftime("%Y-%m-%d")
+    company.tax_status = b_stt or ("국세청 미등록" if cat == "UNREGISTERED" else "")
+    company.tax_type = tax_type or ""
+    company.nts_checked_at = datetime.now(timezone.utc)
 
     chk = dict(company.evidence_checklist or {})
     if cat == "ACTIVE":

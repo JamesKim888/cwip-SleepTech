@@ -29,10 +29,43 @@ import {
   CHANNEL_BADGE_STYLES,
   Company,
   EvidenceChecklist,
+  FinancialYearRecord,
   PAIN_POINT_LABELS,
   SIZE_LABELS,
   STAGE_LABELS,
 } from '../types';
+
+const DEFAULT_FIN_YEARS = [2023, 2024, 2025];
+
+function buildEditableFinancialRows(records?: FinancialYearRecord[]): FinancialYearRecord[] {
+  const byYear = new Map<number, FinancialYearRecord>();
+  for (const y of DEFAULT_FIN_YEARS) {
+    byYear.set(y, {
+      year: y,
+      revenue_krw_million: null,
+      operating_profit_krw_million: null,
+      revenue_range: '',
+      employee_count: null,
+      sleeptech_employee_count: null,
+      source: '',
+    });
+  }
+  for (const r of records || []) {
+    if (!r || !r.year) continue;
+    const y = Number(r.year);
+    if (!Number.isFinite(y)) continue;
+    byYear.set(y, {
+      year: y,
+      revenue_krw_million: r.revenue_krw_million ?? null,
+      operating_profit_krw_million: r.operating_profit_krw_million ?? null,
+      revenue_range: r.revenue_range || '',
+      employee_count: r.employee_count ?? null,
+      sleeptech_employee_count: r.sleeptech_employee_count ?? null,
+      source: r.source || '',
+    });
+  }
+  return Array.from(byYear.values()).sort((a, b) => a.year - b.year);
+}
 
 const DEFAULT_CHECKLIST: EvidenceChecklist = {
   homepage_product: false,
@@ -53,6 +86,7 @@ export default function CompanyDetailPage() {
 
   // 세부정보 편집 폼
   const [form, setForm] = useState<any>({});
+  const [finRows, setFinRows] = useState<FinancialYearRecord[]>(buildEditableFinancialRows());
   // 활동 검증 상태
   const [verifyStatus, setVerifyStatus] = useState('ACTIVE_SLEEPTECH');
   const [checklist, setChecklist] = useState<EvidenceChecklist>(DEFAULT_CHECKLIST);
@@ -76,13 +110,22 @@ export default function CompanyDetailPage() {
       name: c.name || '',
       business_reg_no: c.business_reg_no || '',
       ceo_name: c.ceo_name || '',
+      founded_year: c.founded_year ?? '',
+      tax_status: c.tax_status || '',
+      tax_type: c.tax_type || '',
+      corp_cls: c.corp_cls || '',
       region_sido: c.region_sido || '',
       region_sigungu: c.region_sigungu || '',
       address: c.address || '',
       company_size: c.company_size || 'SME',
+      employee_count: c.employee_count ?? '',
+      sleeptech_employee_count: c.sleeptech_employee_count ?? '',
+      revenue_krw_million: c.revenue_krw_million ?? '',
       website: c.website || '',
       company_phone: c.company_phone || c.contact_phone || '',
       company_email: c.company_email || c.contact_email || '',
+      contact_name: c.contact_name || '',
+      contact_phone: c.contact_phone || '',
       primary_category: c.primary_category || 'SLEEP_ENVIRONMENT',
       business_stage: c.business_stage || 'COMMERCIAL',
       business_features: c.business_features || '',
@@ -93,6 +136,7 @@ export default function CompanyDetailPage() {
       target_countries: c.target_countries || '',
       international_interest: c.international_interest || 'MEDIUM',
     });
+    setFinRows(buildEditableFinancialRows(c.financial_history));
     setVerifyStatus(c.activity_status);
     setChecklist({ ...DEFAULT_CHECKLIST, ...(c.evidence_checklist || {}) });
     setEvidenceNote(c.activity_evidence_note || '');
@@ -113,11 +157,95 @@ export default function CompanyDetailPage() {
     loadCompany();
   }, [id]);
 
+  const parseOptionalInt = (v: any): number | null => {
+    if (v === '' || v === null || v === undefined) return null;
+    const cleaned = String(v).replace(/,/g, '').trim();
+    if (!cleaned || cleaned === '-') return null;
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? Math.round(num) : null;
+  };
+
+  const updateFinRow = (idx: number, field: keyof FinancialYearRecord, rawVal: string) => {
+    setFinRows((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        if (field === 'revenue_range' || field === 'source') {
+          return { ...row, [field]: rawVal };
+        }
+        if (field === 'year') {
+          const y = parseOptionalInt(rawVal);
+          return { ...row, year: y ?? row.year };
+        }
+        return {
+          ...row,
+          [field]: parseOptionalInt(rawVal),
+          source: row.source || '수기입력',
+        };
+      })
+    );
+  };
+
+  const addFinYearRow = () => {
+    const existingYears = finRows.map((r) => r.year);
+    const nextYear = existingYears.length > 0 ? Math.max(...existingYears) + 1 : 2026;
+    setFinRows((prev) => [
+      ...prev,
+      {
+        year: nextYear,
+        revenue_krw_million: null,
+        operating_profit_krw_million: null,
+        revenue_range: '',
+        employee_count: null,
+        sleeptech_employee_count: null,
+        source: '수기입력',
+      },
+    ]);
+  };
+
   const handleSaveBasic = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await api.patch(`/api/companies/${id}`, form);
+    const cleanedHistory = finRows
+      .filter(
+        (r) =>
+          r.revenue_krw_million != null ||
+          r.operating_profit_krw_million != null ||
+          r.employee_count != null ||
+          r.sleeptech_employee_count != null ||
+          Boolean((r.revenue_range || '').trim())
+      )
+      .map((r) => ({
+        ...r,
+        source: r.source || '수기입력',
+      }));
+
+    const payload = {
+      ...form,
+      founded_year: parseOptionalInt(form.founded_year),
+      employee_count: parseOptionalInt(form.employee_count),
+      sleeptech_employee_count: parseOptionalInt(form.sleeptech_employee_count),
+      revenue_krw_million: parseOptionalInt(form.revenue_krw_million),
+      financial_history: cleanedHistory,
+    };
+    const res = await api.patch(`/api/companies/${id}`, payload);
     syncState(res.data);
-    setNotice('기업 세부정보가 저장되었습니다.');
+    setNotice('기업 기본·세무·3개년 재무 및 전체주소 정보가 저장되었습니다.');
+  };
+
+  const handleEnrichAddressSingle = async () => {
+    setBusyAction('address');
+    try {
+      const res = await api.post(`/api/companies/${id}/enrich-address`);
+      syncState(res.data.company);
+      if (res.data.found) {
+        setNotice(`[전체주소 최신화 완료] ${res.data.address} (출처: ${res.data.source})`);
+      } else {
+        setNotice('OpenDART 및 홈페이지에서 도로명/지번 전체주소를 찾지 못했습니다. 직접 입력 후 저장해 주세요.');
+      }
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '전체주소 조회 중 오류가 발생했습니다.');
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleAddSource = async (e: React.FormEvent) => {
@@ -325,10 +453,23 @@ export default function CompanyDetailPage() {
             </div>
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 pt-1">
               <span className="inline-flex items-center gap-1"><Building2 className="w-3.5 h-3.5 text-slate-400" /> 사업자번호: <strong>{company.business_reg_no || '미확인'}</strong></span>
+              {company.tax_status && (
+                <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                  {company.tax_status}{company.tax_type ? ` · ${company.tax_type}` : ''}
+                </span>
+              )}
+              {company.corp_cls && (
+                <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 font-semibold">
+                  {company.corp_cls}
+                </span>
+              )}
               <span>대표자: <strong>{company.ceo_name || '미확인'}</strong></span>
               {company.founded_year && <span>설립: <strong>{company.founded_year}년</strong></span>}
               {company.revenue_krw_million != null && company.revenue_krw_million > 0 && (
                 <span>매출액: <strong>{Number(company.revenue_krw_million).toLocaleString()}백만원</strong></span>
+              )}
+              {company.employee_count != null && company.employee_count > 0 && (
+                <span>임직원: <strong>{Number(company.employee_count).toLocaleString()}명</strong></span>
               )}
               <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-slate-400" /> {company.address || `${company.region_sido} ${company.region_sigungu}`}</span>
               {company.company_phone && <span className="inline-flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> {company.company_phone}</span>}
@@ -384,8 +525,77 @@ export default function CompanyDetailPage() {
               </div>
               <div>
                 <label className="font-semibold text-slate-600">사업자등록번호 (Q1)</label>
-                <input value={form.business_reg_no} onChange={(e) => setForm({ ...form, business_reg_no: e.target.value })} placeholder="000-00-00000" className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                <input value={form.business_reg_no} onChange={(e) => setForm({ ...form, business_reg_no: e.target.value })} placeholder="000-00-00000" className="w-full mt-1 px-3 py-2 border rounded-lg font-mono" />
               </div>
+
+              {/* 세무·법인 정보 블록 */}
+              <div className="sm:col-span-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-teal-600" /> 세무·법인 정보 (국세청 · OpenDART 연동)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={handleNtsStatusVerify}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50"
+                    >
+                      {busyAction === 'nts' && <Loader2 className="w-3 h-3 animate-spin" />}
+                      국세청 세무조회
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={handleOpendartVerify}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-50"
+                    >
+                      {busyAction === 'opendart' && <Loader2 className="w-3 h-3 animate-spin" />}
+                      OpenDART 3개년·인원 조회
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="font-semibold text-slate-600">사업자 상태 (국세청)</label>
+                    <input
+                      value={form.tax_status}
+                      onChange={(e) => setForm({ ...form, tax_status: e.target.value })}
+                      placeholder="계속사업자 / 휴업자 / 폐업자"
+                      className="w-full mt-1 px-2.5 py-1.5 border rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-600">과세유형 (국세청)</label>
+                    <input
+                      value={form.tax_type}
+                      onChange={(e) => setForm({ ...form, tax_type: e.target.value })}
+                      placeholder="부가가치세 일반과세자"
+                      className="w-full mt-1 px-2.5 py-1.5 border rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-600">법인·상장 구분</label>
+                    <input
+                      value={form.corp_cls}
+                      onChange={(e) => setForm({ ...form, corp_cls: e.target.value })}
+                      placeholder="코스닥 / 외감법인 / 비외감"
+                      className="w-full mt-1 px-2.5 py-1.5 border rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-600">설립연도</label>
+                    <input
+                      type="number"
+                      value={form.founded_year}
+                      onChange={(e) => setForm({ ...form, founded_year: e.target.value })}
+                      placeholder="예: 1998"
+                      className="w-full mt-1 px-2.5 py-1.5 border rounded-lg bg-white font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="font-semibold text-slate-600">대표자</label>
                 <input value={form.ceo_name} onChange={(e) => setForm({ ...form, ceo_name: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
@@ -405,13 +615,147 @@ export default function CompanyDetailPage() {
                 <input value={form.company_email} onChange={(e) => setForm({ ...form, company_email: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
               </div>
               <div>
-                <label className="font-semibold text-slate-600">본사 소재지(시/도) (Q1)</label>
-                <input value={form.region_sido} onChange={(e) => setForm({ ...form, region_sido: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                <label className="font-semibold text-slate-600">실무 담당자명</label>
+                <input value={form.contact_name} onChange={(e) => setForm({ ...form, contact_name: e.target.value })} placeholder="담당자 성함" className="w-full mt-1 px-3 py-2 border rounded-lg" />
               </div>
               <div>
-                <label className="font-semibold text-slate-600">상세 주소</label>
-                <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                <label className="font-semibold text-slate-600">담당자 직통연락처</label>
+                <input value={form.contact_phone} onChange={(e) => setForm({ ...form, contact_phone: e.target.value })} placeholder="010-0000-0000" className="w-full mt-1 px-3 py-2 border rounded-lg" />
               </div>
+
+              {/* 소재지 + 전체주소 */}
+              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div className="sm:col-span-2">
+                  <label className="font-semibold text-slate-600">소재지(시/도)</label>
+                  <input value={form.region_sido} onChange={(e) => setForm({ ...form, region_sido: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="font-semibold text-slate-600">시/군/구</label>
+                  <input value={form.region_sigungu} onChange={(e) => setForm({ ...form, region_sigungu: e.target.value })} placeholder="예: 서북구, 강남구" className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                </div>
+                <div className="sm:col-span-7">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-600">전체주소 (도로명/지번)</label>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={handleEnrichAddressSingle}
+                      className="inline-flex items-center gap-1 text-[11px] text-blue-700 hover:underline font-semibold disabled:opacity-50"
+                    >
+                      {busyAction === 'address' && <Loader2 className="w-3 h-3 animate-spin" />}
+                      전체주소 자동 조회
+                    </button>
+                  </div>
+                  <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="예: 충청남도 천안시 서북구 성거읍 정자1길 10" className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                </div>
+              </div>
+
+              {/* 3개년 매출액·영업이익 및 인원 현황 표 */}
+              <div className="sm:col-span-2 p-3.5 rounded-xl bg-blue-50/40 border border-blue-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-slate-900">3개년 매출액·영업이익 및 인원 현황</div>
+                    <div className="text-[11px] text-slate-500">
+                      OpenDART 공시·공공데이터·설문 응답 자동 반영 (직접 수정 후 우측 상단 「세부정보 저장」 클릭)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addFinYearRow}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-blue-200 hover:bg-blue-50 text-blue-700 font-semibold"
+                  >
+                    <Plus className="w-3 h-3" /> 연도 추가
+                  </button>
+                </div>
+                <div className="overflow-x-auto bg-white rounded-lg border border-slate-200">
+                  <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+                    <thead className="bg-slate-50 text-slate-600 border-b">
+                      <tr>
+                        <th className="px-2.5 py-2 whitespace-nowrap w-20">연도</th>
+                        <th className="px-2.5 py-2 whitespace-nowrap">매출액 (백만원)</th>
+                        <th className="px-2.5 py-2 whitespace-nowrap">영업이익 (백만원)</th>
+                        <th className="px-2.5 py-2 whitespace-nowrap">매출 구간 (설문)</th>
+                        <th className="px-2.5 py-2 whitespace-nowrap w-24">총 인원 (명)</th>
+                        <th className="px-2.5 py-2 whitespace-nowrap w-28">슬립테크 인원</th>
+                        <th className="px-2.5 py-2 whitespace-nowrap w-24">출처</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {finRows.map((row, idx) => (
+                        <tr key={`${row.year}-${idx}`}>
+                          <td className="px-2 py-1.5 font-mono font-bold text-slate-800">
+                            <input
+                              type="number"
+                              value={row.year}
+                              onChange={(e) => updateFinRow(idx, 'year', e.target.value)}
+                              className="w-16 px-1.5 py-1 border rounded text-center font-mono"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={row.revenue_krw_million ?? ''}
+                              onChange={(e) => updateFinRow(idx, 'revenue_krw_million', e.target.value)}
+                              placeholder="예: 584000"
+                              className="w-full px-2 py-1 border rounded font-mono text-right"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={row.operating_profit_krw_million ?? ''}
+                              onChange={(e) => updateFinRow(idx, 'operating_profit_krw_million', e.target.value)}
+                              placeholder="예: 42000"
+                              className="w-full px-2 py-1 border rounded font-mono text-right"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              value={row.revenue_range || ''}
+                              onChange={(e) => updateFinRow(idx, 'revenue_range', e.target.value)}
+                              placeholder="예: 100억~300억 미만"
+                              className="w-full px-2 py-1 border rounded"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={row.employee_count ?? ''}
+                              onChange={(e) => updateFinRow(idx, 'employee_count', e.target.value)}
+                              placeholder="명"
+                              className="w-full px-2 py-1 border rounded font-mono text-right"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={row.sleeptech_employee_count ?? ''}
+                              onChange={(e) => updateFinRow(idx, 'sleeptech_employee_count', e.target.value)}
+                              placeholder="명"
+                              className="w-full px-2 py-1 border rounded font-mono text-right"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5 text-[11px] text-slate-500 whitespace-nowrap">
+                            {row.source ? (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                {row.source}
+                              </span>
+                            ) : (
+                              '-'
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
               <div className="sm:col-span-2">
                 <label className="font-semibold text-slate-600">홈페이지 (Q1)</label>
                 <input value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} className="w-full mt-1 px-3 py-2 border rounded-lg" />

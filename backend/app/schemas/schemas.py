@@ -117,7 +117,13 @@ class CompanyBase(BaseModel):
     founded_year: int | None = None
     company_size: str = "SME"
     employee_count: int | None = None
+    sleeptech_employee_count: int | None = None
     revenue_krw_million: int | None = None
+    tax_status: str = ""
+    tax_type: str = ""
+    nts_checked_at: datetime | None = None
+    corp_cls: str = ""
+    financial_history: list[dict[str, Any]] = Field(default_factory=list)
     website: str = ""
     company_phone: str = ""
     company_email: str = ""
@@ -175,7 +181,12 @@ class CompanyUpdate(BaseModel):
     founded_year: int | None = None
     company_size: str | None = None
     employee_count: int | None = None
+    sleeptech_employee_count: int | None = None
     revenue_krw_million: int | None = None
+    tax_status: str | None = None
+    tax_type: str | None = None
+    corp_cls: str | None = None
+    financial_history: list[dict[str, Any]] | None = None
     website: str | None = None
     company_phone: str | None = None
     company_email: str | None = None

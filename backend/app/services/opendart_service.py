@@ -24,6 +24,10 @@ import httpx
 from app.core.config import get_settings
 from app.models.entities import Company
 from app.services.master_import_service import merge_discovery_sources, normalize_company_name, parse_region
+from app.services.public_data_service import (
+    merge_financial_history,
+    sync_company_latest_metrics_from_history,
+)
 from app.services.scoring_service import compute_global_fit_score
 
 OPENDART_BASE = "https://opendart.fss.or.kr/api"
@@ -152,10 +156,23 @@ def fetch_opendart_company_info(company_name: str) -> dict[str, Any]:
             "error": f"OpenDART 오류({data.get('status')}): {data.get('message')}",
         }
 
-    # 최근 사업보고서 매출액 조회 (전년도 -> 2년 전 순 시도)
+    # 최근 사업보고서 3개년 매출액·영업이익 조회 (당기/전기/전전기) + 연도별 직원수(empSttus)
     revenue_krw_million: int | None = None
     revenue_year = ""
+    employee_count: int | None = None
+    fin_by_year: dict[int, dict[str, Any]] = {}
     curr_year = datetime.now().year
+
+    def _parse_amount_million(val: Any) -> int | None:
+        raw_amt = re.sub(r"[^0-9\-]", "", str(val or ""))
+        if raw_amt and raw_amt != "-":
+            return round(int(raw_amt) / 1_000_000)
+        return None
+
+    def _year_from_dt(dt_str: Any, fallback_year: int) -> int:
+        m = re.search(r"(20\d{2})", str(dt_str or ""))
+        return int(m.group(1)) if m else fallback_year
+
     for bsns_year in (curr_year - 1, curr_year - 2):
         try:
             fr = httpx.get(
@@ -171,22 +188,93 @@ def fetch_opendart_company_info(company_name: str) -> dict[str, Any]:
             fdata = fr.json()
             if fdata.get("status") == "000":
                 rows = fdata.get("list") or []
-                # 연결재무제표(CFS) 매출액 우선, 없으면 개별(OFS)
+                has_cfs = any(x.get("fs_div") == "CFS" for x in rows)
+                preferred_rows = [x for x in rows if x.get("fs_div") == "CFS"] if has_cfs else rows
+
                 rev_row = next(
-                    (x for x in rows if x.get("fs_div") == "CFS" and "매출액" in str(x.get("account_nm", ""))),
-                    None,
-                ) or next(
-                    (x for x in rows if "매출액" in str(x.get("account_nm", "")) or "영업수익" in str(x.get("account_nm", ""))),
+                    (x for x in preferred_rows if "매출액" in str(x.get("account_nm", "")) or "영업수익" in str(x.get("account_nm", ""))),
                     None,
                 )
-                if rev_row and rev_row.get("thstrm_amount"):
-                    raw_amt = re.sub(r"[^0-9\-]", "", str(rev_row["thstrm_amount"]))
-                    if raw_amt and raw_amt != "-":
-                        revenue_krw_million = round(int(raw_amt) / 1_000_000)
-                        revenue_year = str(bsns_year)
-                        break
+                op_row = next(
+                    (x for x in preferred_rows if "영업이익" in str(x.get("account_nm", ""))),
+                    None,
+                )
+
+                periods = [
+                    ("thstrm_amount", "thstrm_dt", bsns_year),
+                    ("frmtrm_amount", "frmtrm_dt", bsns_year - 1),
+                    ("bfefrmtrm_amount", "bfefrmtrm_dt", bsns_year - 2),
+                ]
+                for amt_key, dt_key, fb_year in periods:
+                    rev_m = _parse_amount_million(rev_row.get(amt_key)) if rev_row else None
+                    op_m = _parse_amount_million(op_row.get(amt_key)) if op_row else None
+                    if rev_m is None and op_m is None:
+                        continue
+                    dt_val = (rev_row or op_row or {}).get(dt_key)
+                    y = _year_from_dt(dt_val, fb_year)
+                    entry_y = fin_by_year.setdefault(
+                        y,
+                        {
+                            "year": y,
+                            "revenue_krw_million": None,
+                            "operating_profit_krw_million": None,
+                            "employee_count": None,
+                            "source": "OpenDART",
+                        },
+                    )
+                    if rev_m is not None:
+                        entry_y["revenue_krw_million"] = rev_m
+                    if op_m is not None:
+                        entry_y["operating_profit_krw_million"] = op_m
+
+                if fin_by_year:
+                    latest_y = max(fin_by_year.keys())
+                    revenue_krw_million = fin_by_year[latest_y].get("revenue_krw_million")
+                    revenue_year = str(latest_y)
+                    break
         except Exception:
             continue
+
+    # 연도별 직원 현황 조회 (상장사 및 사업보고서 제출 법인 대상, 최근 3개년)
+    target_emp_years = sorted(fin_by_year.keys(), reverse=True)[:3] if fin_by_year else [curr_year - 1, curr_year - 2]
+    if entry.get("stock_code") or fin_by_year:
+        for ey in target_emp_years:
+            try:
+                er = httpx.get(
+                    f"{OPENDART_BASE}/empSttus.json",
+                    params={
+                        "crtfc_key": api_key,
+                        "corp_code": corp_code,
+                        "bsns_year": str(ey),
+                        "reprt_code": "11011",
+                    },
+                    timeout=10.0,
+                )
+                edata = er.json()
+                if edata.get("status") == "000":
+                    total_emp = 0
+                    for erow in edata.get("list") or []:
+                        sm = re.sub(r"[^0-9]", "", str(erow.get("sm") or ""))
+                        if sm.isdigit():
+                            total_emp += int(sm)
+                    if total_emp > 0:
+                        entry_y = fin_by_year.setdefault(
+                            ey,
+                            {
+                                "year": ey,
+                                "revenue_krw_million": None,
+                                "operating_profit_krw_million": None,
+                                "employee_count": None,
+                                "source": "OpenDART",
+                            },
+                        )
+                        entry_y["employee_count"] = total_emp
+                        if employee_count is None:
+                            employee_count = total_emp
+            except Exception:
+                continue
+
+    financial_history = [fin_by_year[y] for y in sorted(fin_by_year.keys())]
 
     def _clean(val: Any) -> str:
         s = html.unescape(str(val or "")).replace("\xa0", " ")
@@ -211,6 +299,8 @@ def fetch_opendart_company_info(company_name: str) -> dict[str, Any]:
         "est_dt": _clean(data.get("est_dt")),
         "revenue_krw_million": revenue_krw_million,
         "revenue_year": revenue_year,
+        "employee_count": employee_count,
+        "financial_history": financial_history,
         "dart_url": dart_url,
     }
 
@@ -258,8 +348,18 @@ def apply_opendart_to_company(company: Company, info: dict[str, Any], db: Any = 
         company.website = info["hm_url"]
     if phn_no and not company.company_phone:
         company.company_phone = phn_no
+    if info.get("corp_cls"):
+        company.corp_cls = str(info["corp_cls"]).strip()
     if info.get("est_dt") and len(info["est_dt"]) >= 4 and info["est_dt"][:4].isdigit():
         company.founded_year = int(info["est_dt"][:4])
+    if info.get("financial_history"):
+        company.financial_history = merge_financial_history(
+            company.financial_history,
+            info["financial_history"],
+        )
+        sync_company_latest_metrics_from_history(company)
+    if info.get("employee_count") is not None:
+        company.employee_count = int(info["employee_count"])
     if info.get("revenue_krw_million") is not None:
         company.revenue_krw_million = info["revenue_krw_million"]
         rev_eok = round(info["revenue_krw_million"] / 100, 1)

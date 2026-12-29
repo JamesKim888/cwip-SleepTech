@@ -57,7 +57,14 @@ class Company(Base):
     founded_year = Column(Integer, nullable=True)
     company_size = Column(String(30), default="SME", index=True)  # STARTUP | SME | MID | LARGE
     employee_count = Column(Integer, nullable=True)
+    sleeptech_employee_count = Column(Integer, nullable=True)
     revenue_krw_million = Column(Integer, nullable=True)  # 백만원 단위
+    # 세무·재무 상세 정보 (국세청 + OpenDART 3개년 + 공공데이터/설문)
+    tax_status = Column(String(40), default="")  # 계속사업자 | 휴업자 | 폐업자 | 미등록
+    tax_type = Column(String(120), default="")  # 부가가치세 일반과세자 등
+    nts_checked_at = Column(DateTime(timezone=True), nullable=True)
+    corp_cls = Column(String(60), default="")  # 유가증권(KOSPI) | 코스닥(KOSDAQ) | 외감·기타법인 | 비외감·중소
+    financial_history = Column(JSON, default=list)  # [{year, revenue_krw_million, operating_profit_krw_million, revenue_range, employee_count, sleeptech_employee_count, source}]
     website = Column(String(255), default="")
     company_phone = Column(String(160), default="")
     company_email = Column(String(160), default="")

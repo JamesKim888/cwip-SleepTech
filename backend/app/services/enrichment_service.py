@@ -8,10 +8,10 @@ import uuid
 from typing import Any
 
 from app.core.database import SessionLocal
-from app.models.entities import Company
+from app.models.entities import Company, SurveyInvitation
 from app.services.discovery_service import analyze_with_llm_if_configured, fetch_homepage_snippet
 from app.services.kipris_service import verify_company_patents_via_kipris
-from app.services.master_import_service import merge_discovery_sources
+from app.services.master_import_service import merge_discovery_sources, parse_region
 from app.services.ntis_service import verify_company_rnd_via_ntis
 from app.services.nts_service import (
     apply_nts_status_to_company,
@@ -19,7 +19,17 @@ from app.services.nts_service import (
     normalize_brn_digits,
 )
 from app.services.opendart_service import apply_opendart_to_company, fetch_opendart_company_info
+from app.services.public_data_service import (
+    extract_address_from_homepage,
+    fetch_fsc_corp_info,
+    fetch_nps_workplace_info,
+    is_detailed_address,
+    merge_financial_history,
+    sync_company_latest_metrics_from_history,
+    sync_financials_from_survey_answers,
+)
 from app.services.scoring_service import compute_global_fit_score
+from sqlalchemy.orm import selectinload
 
 _jobs_lock = threading.Lock()
 _enrichment_jobs: dict[str, dict[str, Any]] = {}
@@ -51,6 +61,8 @@ def start_batch_enrichment(
     company_ids: list[int] | None = None,
     run_nts_status: bool = True,
     run_opendart: bool = False,
+    run_financials: bool = False,
+    run_address: bool = False,
     run_homepage: bool = False,
     run_kipris: bool = False,
     run_ntis: bool = False,
@@ -67,6 +79,8 @@ def start_batch_enrichment(
         "options": {
             "run_nts_status": run_nts_status,
             "run_opendart": run_opendart,
+            "run_financials": run_financials,
+            "run_address": run_address,
             "run_homepage": run_homepage,
             "run_kipris": run_kipris,
             "run_ntis": run_ntis,
@@ -87,6 +101,9 @@ def start_batch_enrichment(
             "nts_skipped_no_brn": 0,
             "opendart_matched": 0,
             "opendart_not_listed": 0,
+            "financials_updated": 0,
+            "employees_updated": 0,
+            "address_updated": 0,
             "homepage_ok": 0,
             "homepage_fail": 0,
             "kipris_updated": 0,
@@ -106,7 +123,11 @@ def start_batch_enrichment(
     def _worker() -> None:
         db = SessionLocal()
         try:
-            query = db.query(Company).order_by(Company.seq_no.asc().nullslast(), Company.id.asc())
+            query = (
+                db.query(Company)
+                .options(selectinload(Company.invitations).selectinload(SurveyInvitation.response))
+                .order_by(Company.seq_no.asc().nullslast(), Company.id.asc())
+            )
             if scope == "SELECTED" and company_ids:
                 query = query.filter(Company.id.in_(company_ids))
             elif scope == "NEEDS_REVIEW":
@@ -116,6 +137,10 @@ def start_batch_enrichment(
             stats = dict(job_state["stats"])
             flagged: list[dict[str, Any]] = []
             _update_job(job_id, total=len(companies), current_company="배치 준비 중...")
+
+            # 공공데이터포털 국민연금 V2 / 금융위 V2 활용신청 미승인 시 첫 1회만 확인 후 즉시 생략
+            nps_api_available = True
+            fsc_api_available = True
 
             # 0) OpenDART가 먼저 실행되어 누락된 사업자등록번호를 채울 수 있으므로, 국세청 조회 전/후 순서를 고려
             # (먼저 OpenDART 미실행 시 국세청 100건 청크 조회를 즉시 수행)
@@ -134,12 +159,26 @@ def start_batch_enrichment(
                 _update_job(job_id, current_company=comp.name, processed=idx - 1)
                 dirty = False
 
-                # (A) 금융감독원 OpenDART 공시 조회 (대표자·사업자번호·주소·홈페이지·전화·매출액)
-                if run_opendart:
+                # (A) 금융감독원 OpenDART 공시 조회 (대표자·사업자번호·주소·홈페이지·전화·3개년 매출/영업이익/직원수)
+                dres: dict[str, Any] | None = None
+                need_opendart = run_opendart or run_financials or (run_address and not is_detailed_address(comp.address))
+                if need_opendart:
                     dres = fetch_opendart_company_info(comp.name)
                     if dres.get("success") and dres.get("found"):
+                        prev_fin_len = len(comp.financial_history or [])
+                        prev_emp = comp.employee_count
+                        prev_addr_ok = is_detailed_address(comp.address)
                         apply_res = apply_opendart_to_company(comp, dres, db=db)
-                        stats["opendart_matched"] += 1
+                        if run_opendart:
+                            stats["opendart_matched"] += 1
+                        if dres.get("financial_history"):
+                            stats["financials_updated"] += 1
+                        elif len(comp.financial_history or []) > prev_fin_len:
+                            stats["financials_updated"] += 1
+                        if comp.employee_count is not None and comp.employee_count != prev_emp:
+                            stats["employees_updated"] += 1
+                        if run_address and not prev_addr_ok and is_detailed_address(comp.address):
+                            stats["address_updated"] += 1
                         dirty = True
                         dup_info = apply_res.get("duplicate_company")
                         if dup_info:
@@ -149,10 +188,109 @@ def start_batch_enrichment(
                                 "brn": dup_info["brn"],
                                 "issue": f"중복 기업 의심 (사업자번호 {dup_info['brn']} → '{dup_info['name']}'와 동일)",
                             })
-                    elif dres.get("success"):
+                    elif dres.get("success") and run_opendart:
                         stats["opendart_not_listed"] += 1
-                    elif dres.get("error") and not job_state.get("error"):
+                    elif dres.get("error") and run_opendart and not job_state.get("error"):
                         _update_job(job_id, error=dres["error"])
+
+                # (A-2) 3개년 매출액·영업이익·인원 별도 최신화 (공공데이터 금융위/국민연금 V2 + 제출 설문 Q2-5/Q2-6 반영)
+                if run_financials:
+                    fin_changed = False
+                    if fsc_api_available and not (dres and dres.get("financial_history")):
+                        fsc = fetch_fsc_corp_info(comp.name, comp.business_reg_no)
+                        if not fsc.get("available"):
+                            fsc_api_available = False
+                        elif fsc.get("found"):
+                            if fsc.get("financial_history"):
+                                comp.financial_history = merge_financial_history(
+                                    comp.financial_history, fsc["financial_history"]
+                                )
+                                fin_changed = True
+                            if fsc.get("employee_count") is not None:
+                                comp.employee_count = int(fsc["employee_count"])
+                                stats["employees_updated"] += 1
+                                fin_changed = True
+                            if fsc.get("founded_year") and not comp.founded_year:
+                                comp.founded_year = int(fsc["founded_year"])
+                                fin_changed = True
+                            if fsc.get("address") and not is_detailed_address(comp.address):
+                                comp.address = fsc["address"]
+                                sido, sigungu, _ = parse_region(fsc["address"])
+                                if sido and sido != "미확인":
+                                    comp.region_sido = sido
+                                    if sigungu:
+                                        comp.region_sigungu = sigungu
+                                fin_changed = True
+
+                    if nps_api_available and comp.employee_count is None:
+                        nps = fetch_nps_workplace_info(comp.name, comp.business_reg_no)
+                        if not nps.get("available"):
+                            nps_api_available = False
+                        elif nps.get("found"):
+                            if nps.get("employee_count") is not None:
+                                comp.financial_history = merge_financial_history(
+                                    comp.financial_history,
+                                    [{
+                                        "year": nps.get("year") or datetime.now().year,
+                                        "employee_count": nps["employee_count"],
+                                        "source": "국민연금",
+                                    }],
+                                )
+                                stats["employees_updated"] += 1
+                                fin_changed = True
+                            if nps.get("address") and not is_detailed_address(comp.address):
+                                comp.address = nps["address"]
+                                sido, sigungu, _ = parse_region(nps["address"])
+                                if sido and sido != "미확인":
+                                    comp.region_sido = sido
+                                    if sigungu:
+                                        comp.region_sigungu = sigungu
+                                fin_changed = True
+
+                    # 제출된 설문 응답(Q2-5 매출구간, Q2-6 총인원/슬립테크인원) 반영
+                    for inv in comp.invitations or []:
+                        if inv.response and inv.response.answers_json:
+                            if sync_financials_from_survey_answers(comp, inv.response.answers_json):
+                                fin_changed = True
+
+                    if fin_changed:
+                        sync_company_latest_metrics_from_history(comp)
+                        stats["financials_updated"] += 1
+                        dirty = True
+
+                # (A-3) 전체주소 별도 일괄 최신화 (OpenDART 미충족 시 국민연금/금융위 -> 홈페이지 하단 주소 추출)
+                if run_address and not is_detailed_address(comp.address):
+                    addr_found = ""
+                    addr_sido = ""
+                    addr_sigungu = ""
+                    if nps_api_available:
+                        nps = fetch_nps_workplace_info(comp.name, comp.business_reg_no)
+                        if not nps.get("available"):
+                            nps_api_available = False
+                        elif nps.get("found") and nps.get("address"):
+                            addr_found = nps["address"]
+                            addr_sido, addr_sigungu, _ = parse_region(addr_found)
+                    if not addr_found and fsc_api_available:
+                        fsc = fetch_fsc_corp_info(comp.name, comp.business_reg_no)
+                        if not fsc.get("available"):
+                            fsc_api_available = False
+                        elif fsc.get("found") and fsc.get("address"):
+                            addr_found = fsc["address"]
+                            addr_sido, addr_sigungu, _ = parse_region(addr_found)
+                    if not addr_found and comp.website:
+                        hp_addr = extract_address_from_homepage(comp.website)
+                        if hp_addr.get("found") and hp_addr.get("address"):
+                            addr_found = hp_addr["address"]
+                            addr_sido = hp_addr.get("region_sido", "")
+                            addr_sigungu = hp_addr.get("region_sigungu", "")
+                    if addr_found:
+                        comp.address = addr_found
+                        if addr_sido and addr_sido != "미확인":
+                            comp.region_sido = addr_sido
+                        if addr_sigungu:
+                            comp.region_sigungu = addr_sigungu
+                        stats["address_updated"] += 1
+                        dirty = True
 
                 # (B) 국세청 상태 반영 (OpenDART 미실행 시 사전 조회 맵 사용)
                 if run_nts_status and not run_opendart and not nts_err:

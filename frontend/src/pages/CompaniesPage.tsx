@@ -48,6 +48,8 @@ export default function CompaniesPage() {
   const [enrichScope, setEnrichScope] = useState<'ALL' | 'NEEDS_REVIEW'>('ALL');
   const [optNts, setOptNts] = useState(true);
   const [optOpendart, setOptOpendart] = useState(false);
+  const [optFinancials, setOptFinancials] = useState(false);
+  const [optAddress, setOptAddress] = useState(false);
   const [optHomepage, setOptHomepage] = useState(false);
   const [optKipris, setOptKipris] = useState(false);
   const [optNtis, setOptNtis] = useState(false);
@@ -135,22 +137,43 @@ export default function CompaniesPage() {
     return () => clearInterval(timer);
   }, [enrichJob?.job_id, enrichJob?.status]);
 
-  const handleStartBatchEnrich = async () => {
-    if (!optNts && !optOpendart && !optHomepage && !optKipris && !optNtis && !optAi) {
+  const runBatchWithOptions = async (overrideOpts?: {
+    run_nts_status?: boolean;
+    run_opendart?: boolean;
+    run_financials?: boolean;
+    run_address?: boolean;
+    run_homepage?: boolean;
+    run_kipris?: boolean;
+    run_ntis?: boolean;
+    run_ai?: boolean;
+  }) => {
+    const payload = {
+      scope: enrichScope,
+      run_nts_status: overrideOpts ? Boolean(overrideOpts.run_nts_status) : optNts,
+      run_opendart: overrideOpts ? Boolean(overrideOpts.run_opendart) : optOpendart,
+      run_financials: overrideOpts ? Boolean(overrideOpts.run_financials) : optFinancials,
+      run_address: overrideOpts ? Boolean(overrideOpts.run_address) : optAddress,
+      run_homepage: overrideOpts ? Boolean(overrideOpts.run_homepage) : optHomepage,
+      run_kipris: overrideOpts ? Boolean(overrideOpts.run_kipris) : optKipris,
+      run_ntis: overrideOpts ? Boolean(overrideOpts.run_ntis) : optNtis,
+      run_ai: overrideOpts ? Boolean(overrideOpts.run_ai) : optAi,
+    };
+    if (
+      !payload.run_nts_status &&
+      !payload.run_opendart &&
+      !payload.run_financials &&
+      !payload.run_address &&
+      !payload.run_homepage &&
+      !payload.run_kipris &&
+      !payload.run_ntis &&
+      !payload.run_ai
+    ) {
       setNotice('최신화할 항목을 1개 이상 선택해 주세요.');
       return;
     }
     setEnrichStarting(true);
     try {
-      const res = await api.post('/api/companies/batch-enrich', {
-        scope: enrichScope,
-        run_nts_status: optNts,
-        run_opendart: optOpendart,
-        run_homepage: optHomepage,
-        run_kipris: optKipris,
-        run_ntis: optNtis,
-        run_ai: optAi,
-      });
+      const res = await api.post('/api/companies/batch-enrich', payload);
       setEnrichJob(res.data);
       setShowEnrich(true);
     } catch (err: any) {
@@ -158,6 +181,10 @@ export default function CompaniesPage() {
     } finally {
       setEnrichStarting(false);
     }
+  };
+
+  const handleStartBatchEnrich = async () => {
+    await runBatchWithOptions();
   };
 
   const totalPages = Math.max(1, Math.ceil(companies.length / PAGE_SIZE));
@@ -314,6 +341,24 @@ export default function CompaniesPage() {
                 />
                 OpenDART 공시{quality?.opendart_configured === false ? ' (키 미설정)' : ''}
               </label>
+              <label className="inline-flex items-center gap-1.5 font-semibold text-blue-800 cursor-pointer whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={optFinancials}
+                  onChange={(e) => setOptFinancials(e.target.checked)}
+                  className="accent-blue-600"
+                />
+                3개년 매출·영업이익·인원
+              </label>
+              <label className="inline-flex items-center gap-1.5 font-semibold text-cyan-800 cursor-pointer whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={optAddress}
+                  onChange={(e) => setOptAddress(e.target.checked)}
+                  className="accent-cyan-600"
+                />
+                전체주소 보강 (공시·홈페이지)
+              </label>
               <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer whitespace-nowrap">
                 <input type="checkbox" checked={optHomepage} onChange={(e) => setOptHomepage(e.target.checked)} className="accent-blue-600" />
                 홈페이지 실시간 접속
@@ -344,6 +389,35 @@ export default function CompaniesPage() {
                 <RefreshCw className="w-3.5 h-3.5" />
               )}
               {enrichJob?.status === 'RUNNING' ? '최신화 진행 중...' : '일괄 최신화 실행'}
+            </button>
+          </div>
+
+          {/* 별도 단독 일괄 최신화 바로 실행 버튼 */}
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+            <span className="font-bold text-slate-600">별도 일괄 최신화 바로 실행:</span>
+            <button
+              type="button"
+              disabled={enrichStarting || enrichJob?.status === 'RUNNING'}
+              onClick={() => runBatchWithOptions({ run_financials: true })}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
+            >
+              <RefreshCw className="w-3 h-3" /> 3개년 매출·인원만 일괄 최신화
+            </button>
+            <button
+              type="button"
+              disabled={enrichStarting || enrichJob?.status === 'RUNNING'}
+              onClick={() => runBatchWithOptions({ run_address: true })}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-semibold disabled:opacity-50"
+            >
+              <RefreshCw className="w-3 h-3" /> 전체주소만 일괄 최신화
+            </button>
+            <button
+              type="button"
+              disabled={enrichStarting || enrichJob?.status === 'RUNNING'}
+              onClick={() => runBatchWithOptions({ run_nts_status: true })}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 font-semibold disabled:opacity-50"
+            >
+              <RefreshCw className="w-3 h-3" /> 국세청 세무정보만 일괄 최신화
             </button>
           </div>
 
@@ -404,6 +478,21 @@ export default function CompaniesPage() {
                 {(enrichJob.stats?.opendart_matched > 0 || enrichJob.stats?.opendart_not_listed > 0) && (
                   <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 font-semibold">
                     OpenDART 공시 반영 {enrichJob.stats.opendart_matched}개사 (미공시 {enrichJob.stats.opendart_not_listed})
+                  </span>
+                )}
+                {enrichJob.stats?.financials_updated > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">
+                    3개년 재무 보강 {enrichJob.stats.financials_updated}개사
+                  </span>
+                )}
+                {enrichJob.stats?.employees_updated > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold">
+                    인원 보강 {enrichJob.stats.employees_updated}개사
+                  </span>
+                )}
+                {enrichJob.stats?.address_updated > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-cyan-100 text-cyan-800 font-semibold">
+                    전체주소 보강 {enrichJob.stats.address_updated}개사
                   </span>
                 )}
                 {(enrichJob.stats?.homepage_ok > 0 || enrichJob.stats?.homepage_fail > 0) && (
@@ -472,6 +561,8 @@ export default function CompaniesPage() {
             { k: 'brn', l: `사업자번호 누락 (${quality.missing_brn})` },
             { k: 'email', l: `이메일 누락 (${quality.missing_email})` },
             { k: 'phone', l: `전화번호 누락 (${quality.missing_phone})` },
+            { k: 'address', l: `전체주소 누락 (${quality.missing_address ?? 0})` },
+            { k: 'financials', l: `3개년 재무·인원 누락 (${quality.missing_financials ?? 0})` },
             { k: 'website', l: `홈페이지 누락 (${quality.missing_website})` },
             { k: 'needs_review', l: `추가 확인 필요 (${quality.needs_review})` },
             { k: 'inactive', l: `휴·폐업/제외 (${quality.inactive})` },
@@ -574,11 +665,13 @@ export default function CompaniesPage() {
       {/* 기업 리스트 테이블 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] text-xs text-left border-collapse">
+          <table className="w-full min-w-[1040px] text-xs text-left border-collapse">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
                 <th className="px-2.5 py-3 w-11 text-center whitespace-nowrap">연번</th>
-                <th className="px-3 py-3 whitespace-nowrap">기업명 / 대표자 · 소재지</th>
+                <th className="px-3 py-3 whitespace-nowrap">기업명 / 대표자 · 사업자번호</th>
+                <th className="px-2.5 py-3 w-16 whitespace-nowrap">소재지</th>
+                <th className="px-3 py-3 min-w-[200px] whitespace-nowrap">전체주소</th>
                 <th className="px-3 py-3 whitespace-nowrap">슬립테크 분류 / 특징</th>
                 <th className="px-2.5 py-3 w-[124px] whitespace-nowrap">발굴처</th>
                 <th className="px-2.5 py-3 w-[108px] whitespace-nowrap">활동 / 설문</th>
@@ -588,11 +681,11 @@ export default function CompaniesPage() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="p-10 text-center text-slate-400">기업 리스트를 불러오는 중...</td>
+                  <td colSpan={8} className="p-10 text-center text-slate-400">기업 리스트를 불러오는 중...</td>
                 </tr>
               ) : pagedCompanies.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-10 text-center text-slate-400">조건에 해당하는 기업이 없습니다.</td>
+                  <td colSpan={8} className="p-10 text-center text-slate-400">조건에 해당하는 기업이 없습니다.</td>
                 </tr>
               ) : (
                 pagedCompanies.map((c) => {
@@ -621,8 +714,19 @@ export default function CompaniesPage() {
                         <div className="font-bold text-[13px] text-slate-900 hover:text-blue-700 truncate" title={c.name}>
                           {c.name}
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={`대표 ${c.ceo_name || '-'} · ${c.business_reg_no || '미확인'} · ${c.region_sido || '-'}`}>
-                          {c.region_sido || '미확인'} · 대표 {c.ceo_name || '-'} · {c.business_reg_no || '미확인'}
+                        <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={`대표 ${c.ceo_name || '-'} · ${c.business_reg_no || '미확인'}`}>
+                          대표 {c.ceo_name || '-'} · {c.business_reg_no || '미확인'}
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-3 whitespace-nowrap font-semibold text-slate-700">
+                        {c.region_sido || '미확인'}
+                      </td>
+                      <td className="px-3 py-3 max-w-[240px]">
+                        <div
+                          className={`text-[11px] truncate ${c.address && c.address.length >= 10 ? 'text-slate-700' : 'text-slate-400'}`}
+                          title={c.address || '미등록'}
+                        >
+                          {c.address || '미등록'}
                         </div>
                       </td>
                       <td className="px-3 py-3 max-w-[220px]">
