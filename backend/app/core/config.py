@@ -12,8 +12,8 @@ class Settings(BaseSettings):
     app_name: str = "슬립테크 연관 기업·산업 통합 관리시스템"
     app_host: str = "portal.esgmi.com"
     app_host_ip: str = "49.247.212.55"
-    app_port: int = 7000
-    public_base_url: str = "http://portal.esgmi.com:7000"
+    app_port: int = 7000  # 내부 백엔드 바인드 포트 (Nginx 80/443 리버스 프록시 연동)
+    public_base_url: str = "http://portal.esgmi.com"
 
     database_url: str = "sqlite:///./sleeptech.db"
     jwt_secret_key: str = "sleeptech-dev-secret-key-change-in-production"

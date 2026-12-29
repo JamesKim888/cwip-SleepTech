@@ -40,13 +40,13 @@ export default function AdminPage() {
                 <span className="font-mono font-bold">{config.host_domain} → {config.host_ip}</span>
               </div>
               <div className="flex justify-between py-1.5 border-b">
-                <span className="text-slate-500">현재 서비스 포트 / 공개 URL</span>
+                <span className="text-slate-500">공개 접속 URL (포트 제거)</span>
                 <span className="font-mono font-bold text-blue-700">{config.public_base_url}</span>
               </div>
               <div className="flex justify-between py-1.5">
-                <span className="text-slate-500">향후 포트 삭제(80/443 전환) 대응</span>
+                <span className="text-slate-500">내부 백엔드 바인드 포트 (Nginx 프록시)</span>
                 <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
-                  준비 완료 (.env 수정만으로 무코드 전환)
+                  127.0.0.1:{config.port} → 80/443 표준 포트
                 </span>
               </div>
             </div>

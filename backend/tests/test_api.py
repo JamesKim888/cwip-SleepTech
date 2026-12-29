@@ -6,7 +6,7 @@ _tmp_db = os.path.join(tempfile.gettempdir(), "test_sleeptech_api.db")
 if os.path.exists(_tmp_db):
     os.remove(_tmp_db)
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db}"
-os.environ["PUBLIC_BASE_URL"] = "http://portal.esgmi.com:7000"
+os.environ["PUBLIC_BASE_URL"] = "http://portal.esgmi.com"
 
 from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
@@ -24,7 +24,7 @@ def test_full_sleeptech_workflow():
         # 1. Health check & domain config
         h = client.get("/api/health")
         assert h.status_code == 200
-        assert h.json()["public_base_url"] == "http://portal.esgmi.com:7000"
+        assert h.json()["public_base_url"] == "http://portal.esgmi.com"
 
         # 2. Unauthorized blocked
         assert client.get("/api/companies").status_code == 401
@@ -126,7 +126,7 @@ def test_full_sleeptech_workflow():
         )
         assert invs.status_code == 200
         my_inv = next(i for i in invs.json() if i["company_id"] == promoted_id)
-        assert my_inv["survey_url"].startswith("http://portal.esgmi.com:7000/s/")
+        assert my_inv["survey_url"].startswith("http://portal.esgmi.com/s/")
 
         pub_get = client.get(f"/api/public/survey/{my_inv['token']}")
         assert pub_get.status_code == 200

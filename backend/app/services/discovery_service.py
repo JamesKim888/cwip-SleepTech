@@ -360,7 +360,7 @@ def fetch_homepage_snippet(url: str) -> tuple[str, str]:
     try:
         resp = httpx.get(
             normalized,
-            headers={"User-Agent": "SleepTechSurveyBot/1.0 (+http://portal.esgmi.com:7000)"},
+            headers={"User-Agent": "SleepTechSurveyBot/1.0 (+http://portal.esgmi.com)"},
             follow_redirects=True,
             timeout=6.0,
         )
