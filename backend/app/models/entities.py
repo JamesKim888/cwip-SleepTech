@@ -229,8 +229,8 @@ class SurveyResponse(Base):
     invitation_id = Column(Integer, ForeignKey("survey_invitations.id", ondelete="CASCADE"), unique=True, nullable=False)
     respondent_name = Column(String(80), default="")
     respondent_position = Column(String(80), default="")
-    respondent_phone = Column(String(60), default="")
-    respondent_email = Column(String(120), default="")
+    respondent_phone = Column(String(255), default="")
+    respondent_email = Column(String(255), default="")
 
     # 과업지시서 설문 항목
     confirmed_category = Column(String(60), default="")

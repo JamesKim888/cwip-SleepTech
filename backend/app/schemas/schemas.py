@@ -30,10 +30,23 @@ class TokenResponse(BaseModel):
 class UserCreate(BaseModel):
     email: str
     name: str
-    password: str = Field(min_length=6)
+    password: str = Field(min_length=8)
     role: str = "RESEARCHER"
     organization: str = "창원산업진흥원"
     security_pledged: bool = True
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8)
 
 
 # --- Taxonomy ---
@@ -333,12 +346,35 @@ class SurveyResponseIn(BaseModel):
     sleeptech_activity_confirmed: bool = True
     answers_json: dict[str, Any] = Field(default_factory=dict)
     submitted_channel: str = "ONLINE"
+    # 공개 설문 다층 봇 방어 필드 (DB 비저장)
+    hp_website: str | None = None
+    form_elapsed_ms: int | None = None
 
 
-class SurveyResponseOut(SurveyResponseIn):
+class SurveyResponseOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     invitation_id: int
+    respondent_name: str = ""
+    respondent_position: str = ""
+    respondent_phone: str = ""
+    respondent_email: str = ""
+    confirmed_category: str = ""
+    confirmed_stage: str = ""
+    core_products_text: str = ""
+    pain_points: list[str] = Field(default_factory=list)
+    pain_point_scores: dict[str, int] = Field(default_factory=dict)
+    pain_point_detail: str = ""
+    cert_clinical_issues: str = ""
+    has_global_exp: bool = False
+    global_exp_detail: str = ""
+    target_regions: list[str] = Field(default_factory=list)
+    global_demands: list[str] = Field(default_factory=list)
+    program_interest: str = "MEDIUM"
+    needed_supports: str = ""
+    sleeptech_activity_confirmed: bool = True
+    answers_json: dict[str, Any] = Field(default_factory=dict)
+    submitted_channel: str = "ONLINE"
     submitted_at: datetime
 
 

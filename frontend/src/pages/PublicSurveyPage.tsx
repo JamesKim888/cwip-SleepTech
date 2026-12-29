@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CheckCircle2, Gift } from 'lucide-react';
 import { api } from '../api/client';
@@ -15,6 +15,10 @@ export default function PublicSurveyPage() {
   const { token } = useParams();
   const isOpenMode = !token;
 
+  // 다층 봇 방어: 마운트 시각 측정(초고속 제출 차단) + Honeypot 숨김 필드
+  const mountedAtRef = useRef<number>(Date.now());
+  const [hpWebsite, setHpWebsite] = useState('');
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [submittedCompany, setSubmittedCompany] = useState('');
@@ -24,6 +28,7 @@ export default function PublicSurveyPage() {
   >([]);
 
   useEffect(() => {
+    mountedAtRef.current = Date.now();
     if (isOpenMode) {
       api
         .get('/api/public/survey-companies')
@@ -60,6 +65,7 @@ export default function PublicSurveyPage() {
   }, [token, isOpenMode]);
 
   const handleSubmit = async (answers: FullSurveyAnswers) => {
+    const elapsedMs = Math.max(0, Date.now() - mountedAtRef.current);
     const payload = {
       respondent_name: answers.q3_1_name,
       respondent_position: answers.q3_2_position,
@@ -67,6 +73,8 @@ export default function PublicSurveyPage() {
       respondent_email: answers.q3_6_email,
       answers_json: answers,
       sleeptech_activity_confirmed: true,
+      hp_website: hpWebsite,
+      form_elapsed_ms: elapsedMs,
     };
 
     if (isOpenMode) {
@@ -108,7 +116,7 @@ export default function PublicSurveyPage() {
           </p>
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 inline-flex items-center gap-2">
             <Gift className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>입력하신 휴대폰 번호로 모바일 상품권(사은품)이 발송될 예정입니다.</span>
+            <span>입력하신 휴대폰 번호(AES-256 암호화 보호)로 모바일 상품권이 발송될 예정입니다.</span>
           </div>
           <div className="text-xs text-slate-400 pt-2">
             주관기관: 창원산업진흥원 · 수행기관: ESG경영연구원 (010-3840-4889)
@@ -120,6 +128,20 @@ export default function PublicSurveyPage() {
 
   return (
     <div className="min-h-screen bg-slate-100 py-8 px-4">
+      {/* 자동화 봇 차단용 비가시 Honeypot 필드 */}
+      <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden' }}>
+        <label htmlFor="hp_website">Website</label>
+        <input
+          id="hp_website"
+          name="hp_website"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+          value={hpWebsite}
+          onChange={(e) => setHpWebsite(e.target.value)}
+        />
+      </div>
+
       <div className="max-w-4xl mx-auto">
         <SleepTechSurveyForm
           initialAnswers={initialAnswers}

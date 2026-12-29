@@ -6,6 +6,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy.orm import Session
 
 from app.models.entities import Company, SurveyInvitation
+from app.core.security_guard import decrypt_answers_dict, decrypt_pii
 from app.services.master_import_service import import_master_rows
 from app.services.scoring_service import (
     ACTIVITY_LABELS,
@@ -286,7 +287,7 @@ def export_deliverable_excel(db: Session) -> bytes:
     _style_header(ws4)
     for inv in submitted_invs:
         r = inv.response
-        a = r.answers_json or {}
+        a = decrypt_answers_dict(r.answers_json, mask_pii=False)
         rev = a.get("q1_4_revenue_grid") or {}
         stf = a.get("q1_5_staff_grid") or {}
         dept = a.get("q3_3_department", "")
@@ -305,9 +306,9 @@ def export_deliverable_excel(db: Session) -> bytes:
             a.get("q3_1_name") or r.respondent_name,
             a.get("q3_2_position") or r.respondent_position,
             dept,
-            a.get("q3_4_company_phone") or r.respondent_phone,
+            a.get("q3_4_company_phone") or decrypt_pii(r.respondent_phone),
             a.get("q3_5_mobile", ""),
-            a.get("q3_6_email") or r.respondent_email,
+            a.get("q3_6_email") or decrypt_pii(r.respondent_email),
             a.get("q4_primary_category") or CATEGORY_LABELS.get(r.confirmed_category, r.confirmed_category),
             ", ".join(a.get("q5_secondary_categories") or []),
             a.get("q6_1_product_name", ""),

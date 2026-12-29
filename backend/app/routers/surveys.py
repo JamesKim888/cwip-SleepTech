@@ -8,6 +8,14 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user, record_audit, require_roles
+from app.core.security_guard import (
+    decrypt_pii,
+    encrypt_survey_data_pii,
+    format_survey_response_out,
+    mask_email,
+    raise_if_bot_blocked,
+    send_security_alert,
+)
 from app.models.entities import Company, Survey, SurveyInvitation, SurveyResponse, User
 from app.schemas.schemas import (
     InvitationBatchCreate,
@@ -58,6 +66,17 @@ Q16_INTEREST_MAP = {
     "2_조건부검토": "MEDIUM",
     "3_참여의향낮음": "LOW",
 }
+
+
+def _to_response_out(resp: SurveyResponse, mask_pii: bool = False) -> SurveyResponseOut:
+    raw = SurveyResponseOut.model_validate(resp).model_dump()
+    formatted = format_survey_response_out(raw, mask_pii=mask_pii)
+    return SurveyResponseOut.model_validate(formatted)
+
+
+def _extract_survey_save_data(payload: SurveyResponseIn) -> dict[str, Any]:
+    raw = payload.model_dump(exclude={"hp_website", "form_elapsed_ms"})
+    return _derive_summary_from_answers(raw)
 
 
 def _build_survey_url(token: str) -> str:
@@ -150,8 +169,12 @@ def _derive_summary_from_answers(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _sync_company_from_response(company: Company, resp: SurveyResponse) -> None:
-    ans: dict[str, Any] = resp.answers_json or {}
+def _sync_company_from_response(
+    company: Company,
+    resp: SurveyResponse,
+    plain_answers: dict[str, Any] | None = None,
+) -> None:
+    ans: dict[str, Any] = plain_answers if plain_answers is not None else (resp.answers_json or {})
 
     if ans.get("q1_2_founded_year"):
         m = re.search(r"(19|20)\d{2}", str(ans["q1_2_founded_year"]))
@@ -239,8 +262,9 @@ def list_invitations(
     status_filter: str = Query(""),
     interest: str = Query(""),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
+    is_viewer = current_user.role == "VIEWER"
     invs = (
         db.query(SurveyInvitation)
         .options(selectinload(SurveyInvitation.company), selectinload(SurveyInvitation.response))
@@ -257,6 +281,7 @@ def list_invitations(
             continue
         if interest and (not inv.response or inv.response.program_interest != interest):
             continue
+        inv_email_plain = decrypt_pii(inv.respondent_email)
         results.append(
             InvitationOut(
                 id=inv.id,
@@ -266,10 +291,10 @@ def list_invitations(
                 token=inv.token,
                 survey_url=_build_survey_url(inv.token),
                 respondent_name=inv.respondent_name,
-                respondent_email=inv.respondent_email,
+                respondent_email=mask_email(inv_email_plain) if is_viewer else inv_email_plain,
                 status=inv.status,
                 submitted_at=inv.submitted_at,
-                response=SurveyResponseOut.model_validate(inv.response) if inv.response else None,
+                response=_to_response_out(inv.response, mask_pii=is_viewer) if inv.response else None,
             )
         )
     return results
@@ -341,22 +366,23 @@ def submit_proxy_response(
     if not inv:
         raise HTTPException(status_code=404, detail="초대 내역을 찾을 수 없습니다.")
 
-    data = _derive_summary_from_answers(payload.model_dump())
-    data["submitted_channel"] = "OFFLINE_PROXY"
+    plain_data = _extract_survey_save_data(payload)
+    plain_data["submitted_channel"] = "OFFLINE_PROXY"
+    enc_data = encrypt_survey_data_pii(plain_data)
     if inv.response:
-        for k, v in data.items():
+        for k, v in enc_data.items():
             setattr(inv.response, k, v)
         resp = inv.response
     else:
-        resp = SurveyResponse(invitation_id=inv.id, **data)
+        resp = SurveyResponse(invitation_id=inv.id, **enc_data)
         db.add(resp)
 
     inv.status = "SUBMITTED"
     inv.submitted_at = datetime.now(timezone.utc)
-    inv.respondent_name = resp.respondent_name or inv.respondent_name
-    inv.respondent_email = resp.respondent_email or inv.respondent_email
+    inv.respondent_name = plain_data.get("respondent_name") or inv.respondent_name
+    inv.respondent_email = plain_data.get("respondent_email") or inv.respondent_email
     if inv.company:
-        _sync_company_from_response(inv.company, resp)
+        _sync_company_from_response(inv.company, resp, plain_answers=plain_data.get("answers_json"))
 
     db.commit()
     db.refresh(resp)
@@ -369,7 +395,7 @@ def submit_proxy_response(
         inv.company.name if inv.company else "",
         request,
     )
-    return SurveyResponseOut.model_validate(resp)
+    return _to_response_out(resp, mask_pii=False)
 
 
 # --- 외부 기업 공개 응답 엔드포인트 (로그인 불필요) ---
@@ -386,9 +412,15 @@ def submit_open_public_survey(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """공용 설문 링크(/survey)로 접속한 기업이 직접 응답 제출 -> 기존 기업 자동 매칭 또는 신규 등록 후 연결."""
-    data = _derive_summary_from_answers(payload.model_dump())
-    ans = data.get("answers_json") or {}
+    """공용 설문 링크(/survey)로 접속한 기업이 직접 응답 제출 -> 다층 봇 방어 + 기존 기업 자동 매칭."""
+    def _on_bot_block(action_code: str, reason: str) -> None:
+        record_audit(db, None, action_code, "PublicSurvey", "open", reason, request)
+        send_security_alert("공용 설문 봇·과다요청 차단", f"{action_code} / {reason}", "WARN")
+
+    raise_if_bot_blocked(request, payload.hp_website, payload.form_elapsed_ms, _on_bot_block)
+
+    plain_data = _extract_survey_save_data(payload)
+    ans = plain_data.get("answers_json") or {}
     company_name = str(ans.get("q1_1_company_name", "")).strip()
     if not company_name:
         raise HTTPException(status_code=400, detail="Q1-1. 기업명은 필수 입력 항목입니다.")
@@ -444,20 +476,21 @@ def submit_open_public_survey(
         db.add(inv)
         db.flush()
 
-    data["submitted_channel"] = "ONLINE"
+    plain_data["submitted_channel"] = "ONLINE"
+    enc_data = encrypt_survey_data_pii(plain_data)
     if inv.response:
-        for k, v in data.items():
+        for k, v in enc_data.items():
             setattr(inv.response, k, v)
         resp = inv.response
     else:
-        resp = SurveyResponse(invitation_id=inv.id, **data)
+        resp = SurveyResponse(invitation_id=inv.id, **enc_data)
         db.add(resp)
 
     inv.status = "SUBMITTED"
     inv.submitted_at = datetime.now(timezone.utc)
-    inv.respondent_name = resp.respondent_name or ""
-    inv.respondent_email = resp.respondent_email or ""
-    _sync_company_from_response(matched, resp)
+    inv.respondent_name = plain_data.get("respondent_name") or ""
+    inv.respondent_email = plain_data.get("respondent_email") or ""
+    _sync_company_from_response(matched, resp, plain_answers=ans)
 
     db.commit()
     db.refresh(resp)
@@ -470,7 +503,7 @@ def submit_open_public_survey(
         f"공용 설문 제출: {matched.name}",
         request,
     )
-    return SurveyResponseOut.model_validate(resp)
+    return _to_response_out(resp, mask_pii=False)
 
 
 @router.get("/api/public/survey/{token}")
@@ -505,7 +538,7 @@ def get_public_survey(token: str, db: Session = Depends(get_db)):
         "company_core_tech": c.core_tech,
         "invitation_status": inv.status,
         "already_submitted": inv.status == "SUBMITTED",
-        "existing_response": SurveyResponseOut.model_validate(inv.response) if inv.response else None,
+        "existing_response": _to_response_out(inv.response, mask_pii=False) if inv.response else None,
     }
 
 
@@ -516,6 +549,12 @@ def submit_public_survey(
     request: Request,
     db: Session = Depends(get_db),
 ):
+    def _on_bot_block(action_code: str, reason: str) -> None:
+        record_audit(db, None, action_code, "PublicSurvey", token[:16], reason, request)
+        send_security_alert("기업별 설문 봇·과다요청 차단", f"{action_code} / {reason}", "WARN")
+
+    raise_if_bot_blocked(request, payload.hp_website, payload.form_elapsed_ms, _on_bot_block)
+
     inv = (
         db.query(SurveyInvitation)
         .options(
@@ -531,22 +570,23 @@ def submit_public_survey(
     if inv.survey.status == "CLOSED":
         raise HTTPException(status_code=400, detail="마감된 설문조사입니다.")
 
-    data = _derive_summary_from_answers(payload.model_dump())
-    data["submitted_channel"] = "ONLINE"
+    plain_data = _extract_survey_save_data(payload)
+    plain_data["submitted_channel"] = "ONLINE"
+    enc_data = encrypt_survey_data_pii(plain_data)
     if inv.response:
-        for k, v in data.items():
+        for k, v in enc_data.items():
             setattr(inv.response, k, v)
         resp = inv.response
     else:
-        resp = SurveyResponse(invitation_id=inv.id, **data)
+        resp = SurveyResponse(invitation_id=inv.id, **enc_data)
         db.add(resp)
 
     inv.status = "SUBMITTED"
     inv.submitted_at = datetime.now(timezone.utc)
-    inv.respondent_name = resp.respondent_name or inv.respondent_name
-    inv.respondent_email = resp.respondent_email or inv.respondent_email
+    inv.respondent_name = plain_data.get("respondent_name") or inv.respondent_name
+    inv.respondent_email = plain_data.get("respondent_email") or inv.respondent_email
     if inv.company:
-        _sync_company_from_response(inv.company, resp)
+        _sync_company_from_response(inv.company, resp, plain_answers=plain_data.get("answers_json"))
 
     db.commit()
     db.refresh(resp)
@@ -559,4 +599,4 @@ def submit_public_survey(
         f"외부 설문 제출: {inv.company.name if inv.company else ''}",
         request,
     )
-    return SurveyResponseOut.model_validate(resp)
+    return _to_response_out(resp, mask_pii=False)

@@ -19,6 +19,18 @@ class Settings(BaseSettings):
     jwt_secret_key: str = "sleeptech-dev-secret-key-change-in-production"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 720
+    session_cookie_name: str = "sleeptech_session"
+
+    # 행복부자시스템 방식 보안 강화 설정
+    sleeptech_kms_key: str = ""  # 미설정 시 jwt_secret_key 기반 파생키 폴백 (운영 .env에 별도 32자+ 권장)
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    login_max_failures: int = 5
+    login_window_seconds: int = 300
+    login_lockout_seconds: int = 900
+    public_survey_min_elapsed_ms: int = 2500
+    public_survey_rate_limit: int = 15
+    public_survey_rate_window_seconds: int = 600
 
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"

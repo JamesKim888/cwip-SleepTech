@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user, record_audit, require_roles
+from app.core.security_guard import format_survey_response_out
 from app.models.entities import Company, CompanyProduct, MatchingNote, Survey, SurveyInvitation, User
 from app.schemas.schemas import (
     ActivityVerifyRequest,
@@ -32,16 +33,17 @@ settings = get_settings()
 router = APIRouter(prefix="/api/companies", tags=["companies"])
 
 
-def _serialize_company(company: Company) -> CompanyOut:
+def _serialize_company(company: Company, mask_pii: bool = False) -> CompanyOut:
     out = CompanyOut.model_validate(company)
     invs = sorted(company.invitations or [], key=lambda i: i.id, reverse=True)
     if invs:
         latest = invs[0]
-        resp_dict = (
+        raw_resp = (
             SurveyResponseOut.model_validate(latest.response).model_dump()
             if latest.response
             else None
         )
+        resp_dict = format_survey_response_out(raw_resp, mask_pii=mask_pii) if raw_resp else None
         out.survey_summary = CompanySurveySummary(
             invitation_id=latest.id,
             survey_id=latest.survey_id,
@@ -68,7 +70,7 @@ def list_companies(
     has_global_exp: str = Query(""),
     min_fit_score: int = Query(0),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     query = db.query(Company).options(
         selectinload(Company.products),
@@ -108,7 +110,8 @@ def list_companies(
         query = query.filter(Company.global_fit_score >= min_fit_score)
 
     companies = query.order_by(Company.seq_no.asc().nullslast(), Company.id.asc()).all()
-    results = [_serialize_company(c) for c in companies]
+    is_viewer = current_user.role == "VIEWER"
+    results = [_serialize_company(c, mask_pii=is_viewer) for c in companies]
 
     if source_channel:
         results = [
@@ -185,7 +188,7 @@ async def upload_companies_excel(
 def get_company(
     company_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     company = (
         db.query(Company)
@@ -200,7 +203,7 @@ def get_company(
     )
     if not company:
         raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
-    return _serialize_company(company)
+    return _serialize_company(company, mask_pii=(current_user.role == "VIEWER"))
 
 
 @router.post("/{company_id}/discovery-sources", response_model=CompanyOut)

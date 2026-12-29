@@ -229,4 +229,77 @@ def test_full_sleeptech_workflow():
         logs = client.get("/api/admin/audit-logs", headers=admin_hdr)
         assert logs.status_code == 200
         actions = {log["action"] for log in logs.json()}
-        assert {"LOGIN", "DISCOVERY_RUN", "EXPORT_EXCEL", "EXPORT_REPORT"}.issubset(actions)
+        assert {"LOGIN", "DISCOVERY_RUN", "EXPORT_EXCEL", "EXPORT_REPORT", "ACCESS_DENIED"}.issubset(actions)
+
+        # 9. 행복부자시스템 방식 보안 강화 검증
+        # 9-1) 보안 응답 헤더 확인
+        assert h.headers.get("x-content-type-options") == "nosniff"
+        assert h.headers.get("x-frame-options") == "DENY"
+
+        # 9-2) HttpOnly 세션 쿠키 인증 확인 (Authorization 헤더 없이 쿠키만으로 인증)
+        cookie_client = TestClient(app)
+        login_res = cookie_client.post("/api/auth/login", json={"email": "admin@esgmi.com", "password": "admin1234!"})
+        assert login_res.status_code == 200
+        assert "sleeptech_session=" in login_res.headers.get("set-cookie", "")
+        assert "httponly" in login_res.headers.get("set-cookie", "").lower()
+        assert cookie_client.get("/api/auth/me").status_code == 200
+
+        # 9-3) 개인정보 AES-256-GCM 암호화 & VIEWER 마스킹 검증
+        inv_admin = client.get(f"/api/surveys/{survey_id}/invitations", headers=admin_hdr).json()
+        inv_viewer = client.get(f"/api/surveys/{survey_id}/invitations", headers=viewer_hdr).json()
+        target_admin = next(i for i in inv_admin if i["company_id"] == promoted_id)
+        target_viewer = next(i for i in inv_viewer if i["company_id"] == promoted_id)
+        assert target_admin["response"]["answers_json"]["q3_5_mobile"] == "010-1234-5678"
+        assert "****" in target_viewer["response"]["answers_json"]["q3_5_mobile"]
+        assert "*" in target_viewer["response"]["answers_json"]["q3_6_email"]
+
+        # 9-4) 공개 설문 다층 봇 방어 (Honeypot + 2.5초 초고속 차단)
+        bot_hp = client.post(
+            "/api/public/survey-open",
+            json={"answers_json": {"q1_1_company_name": "봇기업"}, "hp_website": "http://spam.bot"},
+        )
+        assert bot_hp.status_code == 400
+        bot_fast = client.post(
+            "/api/public/survey-open",
+            json={"answers_json": {"q1_1_company_name": "초고속봇"}, "form_elapsed_ms": 500},
+        )
+        assert bot_fast.status_code == 400
+
+        # 9-5) 로그인 브루트포스 5회 실패 -> 429 잠금 & 관리자 해제 검증
+        bf_email = "bruteforce-test@esgmi.com"
+        for i in range(4):
+            r = client.post("/api/auth/login", json={"email": bf_email, "password": "wrong"})
+            assert r.status_code == 401, f"attempt {i+1}: {r.status_code}"
+        r5 = client.post("/api/auth/login", json={"email": bf_email, "password": "wrong"})
+        assert r5.status_code == 429
+        sec_status = client.get("/api/admin/security-status", headers=admin_hdr).json()
+        lockouts = sec_status["brute_force"]["active_lockouts"]
+        assert any(lk["email"] == bf_email for lk in lockouts)
+        lk_key = next(lk["key"] for lk in lockouts if lk["email"] == bf_email)
+        unlock_res = client.post("/api/admin/security/unlock", json={"key": lk_key}, headers=admin_hdr)
+        assert unlock_res.status_code == 200
+        assert unlock_res.json()["unlocked"] is True
+
+        # 9-6) 비밀번호 변경 시 기존 토큰 즉시 무효화 검증
+        new_u = client.post(
+            "/api/admin/users",
+            json={
+                "email": "pwtest@esgmi.com",
+                "name": "보안테스터",
+                "password": "InitPassword1!",
+                "role": "RESEARCHER",
+                "organization": "ESG경영연구원",
+            },
+            headers=admin_hdr,
+        )
+        assert new_u.status_code == 200
+        old_hdr = _auth_header(client, "pwtest@esgmi.com", "InitPassword1!")
+        chg = client.post(
+            "/api/auth/change-password",
+            json={"current_password": "InitPassword1!", "new_password": "NewPassword2!"},
+            headers=old_hdr,
+        )
+        assert chg.status_code == 200
+        assert client.get("/api/auth/me", headers=old_hdr).status_code == 401
+        new_hdr = _auth_header(client, "pwtest@esgmi.com", "NewPassword2!")
+        assert client.get("/api/auth/me", headers=new_hdr).status_code == 200

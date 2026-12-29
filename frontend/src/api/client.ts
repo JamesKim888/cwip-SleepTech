@@ -1,30 +1,31 @@
 import axios from 'axios';
 
-// 상대경로 baseURL('') 사용:
-// - 로컬 개발: Vite 프록시(/api -> 127.0.0.1:8000)
-// - 운영 배포: portal.esgmi.com:7000 (향후 포트 삭제 시 portal.esgmi.com) Nginx 프록시에서 코드 수정 없이 동작
+// 기존 localStorage 기반 JWT 토큰이 남아있다면 즉시 정리 (HttpOnly 세션 쿠키 전용 전환)
+try {
+  localStorage.removeItem('sleeptech_token');
+} catch {
+  // ignore storage errors
+}
+
+// 상대경로 baseURL('') + withCredentials: true (HttpOnly 세션 쿠키 자동 전송)
 export const api = axios.create({
   baseURL: '',
   timeout: 30000,
-});
-
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('sleeptech_token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
+  withCredentials: true,
 });
 
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401 && !window.location.pathname.startsWith('/s/')) {
-      localStorage.removeItem('sleeptech_token');
-      localStorage.removeItem('sleeptech_user');
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+    const path = window.location.pathname;
+    const isPublicRoute = path.startsWith('/s/') || path === '/survey' || path === '/login';
+    if (err.response?.status === 401 && !isPublicRoute) {
+      try {
+        localStorage.removeItem('sleeptech_user');
+      } catch {
+        // ignore
       }
+      window.location.href = '/login';
     }
     return Promise.reject(err);
   }
