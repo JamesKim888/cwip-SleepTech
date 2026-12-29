@@ -283,5 +283,11 @@ def get_system_config(_: User = Depends(get_current_user)):
             "fallback_engine": "local_domain_engine (활성)",
             "kms_explicit_configured": is_kms_explicitly_configured(),
             "telegram_alert_configured": is_telegram_configured(),
+            "smtp_configured": settings.smtp_configured,
+            "smtp_status": (
+                f"연동 활성 ({settings.effective_smtp_from_email} / {settings.smtp_host}:{settings.smtp_port})"
+                if settings.smtp_configured
+                else f"미설정 ({settings.smtp_host}:{settings.smtp_port} 계정·비밀번호 필요)"
+            ),
         },
     }

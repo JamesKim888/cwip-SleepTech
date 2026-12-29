@@ -16,14 +16,31 @@ from app.core.security_guard import (
     raise_if_bot_blocked,
     send_security_alert,
 )
-from app.models.entities import Company, Survey, SurveyInvitation, SurveyResponse, User
+from app.models.entities import Company, Survey, SurveyEmailLog, SurveyInvitation, SurveyResponse, User
 from app.schemas.schemas import (
     InvitationBatchCreate,
     InvitationOut,
     SurveyCreate,
+    SurveyEmailDispatchRequest,
+    SurveyEmailLogOut,
+    SurveyEmailTestRequest,
     SurveyOut,
     SurveyResponseIn,
     SurveyResponseOut,
+)
+from app.services.email_service import (
+    DEFAULT_REMIND_BODY,
+    DEFAULT_REMIND_SUBJECT,
+    DEFAULT_SURVEY_BODY,
+    DEFAULT_SURVEY_SUBJECT,
+    get_active_dispatch_job,
+    parse_recipient_emails,
+    render_survey_email,
+    request_cancel_dispatch_job,
+    resolve_invitation_emails,
+    send_smtp_email,
+    start_batch_dispatch,
+    verify_smtp_connection,
 )
 from app.services.master_import_service import (
     CATEGORY_NAME_TO_CODE,
@@ -85,7 +102,14 @@ def _extract_survey_save_data(payload: SurveyResponseIn) -> dict[str, Any]:
 
 
 def _build_survey_url(token: str) -> str:
-    return f"{settings.public_base_url.rstrip('/')}/s/{token}"
+    return f"{get_settings().public_base_url.rstrip('/')}/s/{token}"
+
+
+def _mask_email_list(raw: str | None) -> str:
+    if not raw:
+        return ""
+    parts = [p.strip() for p in str(raw).split(",") if p.strip()]
+    return ", ".join(mask_email(p) for p in parts)
 
 
 def _derive_summary_from_answers(data: dict[str, Any]) -> dict[str, Any]:
@@ -287,6 +311,9 @@ def list_invitations(
         if interest and (not inv.response or inv.response.program_interest != interest):
             continue
         inv_email_plain = decrypt_pii(inv.respondent_email)
+        resolved_emails = resolve_invitation_emails(inv)
+        company_email_plain = ", ".join(resolved_emails)
+        last_sent_to_plain = inv.last_sent_to or ""
         results.append(
             InvitationOut(
                 id=inv.id,
@@ -297,8 +324,15 @@ def list_invitations(
                 survey_url=_build_survey_url(inv.token),
                 respondent_name=inv.respondent_name,
                 respondent_email=mask_email(inv_email_plain) if is_viewer else inv_email_plain,
+                company_email=_mask_email_list(company_email_plain) if is_viewer else company_email_plain,
+                has_valid_email=len(resolved_emails) > 0,
                 status=inv.status,
                 submitted_at=inv.submitted_at,
+                email_status=inv.email_status or "NOT_SENT",
+                email_send_count=inv.email_send_count or 0,
+                last_sent_at=inv.last_sent_at,
+                last_sent_to=_mask_email_list(last_sent_to_plain) if is_viewer else last_sent_to_plain,
+                last_email_error=inv.last_email_error or "",
                 response=_to_response_out(inv.response, mask_pii=is_viewer) if inv.response else None,
             )
         )
@@ -435,6 +469,405 @@ def delete_single_survey_response(
         request,
     )
     return {"status": "ok", "message": f"{cname} 설문 응답이 삭제되었습니다."}
+
+
+# --- 설문조사 메일 자동 발송 및 이력 관리 (@esgmi.com SMTP) ---
+@router.get("/api/surveys/{survey_id}/email-status")
+def get_survey_email_status(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    survey = db.get(Survey, survey_id)
+    if not survey:
+        raise HTTPException(status_code=404, detail="설문을 찾을 수 없습니다.")
+
+    cfg = get_settings()
+    invs = (
+        db.query(SurveyInvitation)
+        .options(selectinload(SurveyInvitation.company))
+        .filter(SurveyInvitation.survey_id == survey_id)
+        .all()
+    )
+
+    with_email = 0
+    without_email = 0
+    not_sent_eligible = 0
+    sent_count = 0
+    failed_count = 0
+    remind_eligible = 0
+    submitted_count = 0
+
+    for inv in invs:
+        emails = resolve_invitation_emails(inv)
+        has_mail = len(emails) > 0
+        if has_mail:
+            with_email += 1
+        else:
+            without_email += 1
+
+        if inv.status == "SUBMITTED":
+            submitted_count += 1
+
+        es = inv.email_status or "NOT_SENT"
+        if es == "SENT":
+            sent_count += 1
+            if has_mail and inv.status != "SUBMITTED":
+                remind_eligible += 1
+        elif es == "FAILED":
+            failed_count += 1
+        else:
+            if has_mail and inv.status != "SUBMITTED":
+                not_sent_eligible += 1
+
+    return {
+        "survey_id": survey_id,
+        "survey_title": survey.title,
+        "public_base_url": cfg.public_base_url,
+        "smtp": {
+            "configured": cfg.smtp_configured,
+            "host": cfg.smtp_host,
+            "port": cfg.smtp_port,
+            "use_ssl": cfg.smtp_use_ssl,
+            "use_tls": cfg.smtp_use_tls,
+            "from_name": cfg.smtp_from_name,
+            "from_email": cfg.effective_smtp_from_email,
+            "reply_to": cfg.smtp_reply_to,
+            "send_delay_seconds": cfg.smtp_send_delay_seconds,
+        },
+        "templates": {
+            "default_subject": DEFAULT_SURVEY_SUBJECT,
+            "default_body": DEFAULT_SURVEY_BODY,
+            "remind_subject": DEFAULT_REMIND_SUBJECT,
+            "remind_body": DEFAULT_REMIND_BODY,
+        },
+        "summary": {
+            "total_invitations": len(invs),
+            "with_email": with_email,
+            "without_email": without_email,
+            "not_sent_eligible": not_sent_eligible,
+            "sent_count": sent_count,
+            "failed_count": failed_count,
+            "remind_eligible": remind_eligible,
+            "submitted_count": submitted_count,
+        },
+        "active_job": get_active_dispatch_job(survey_id),
+    }
+
+
+@router.post("/api/surveys/{survey_id}/emails/verify-smtp")
+def verify_survey_smtp(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    if not db.get(Survey, survey_id):
+        raise HTTPException(status_code=404, detail="설문을 찾을 수 없습니다.")
+    try:
+        return verify_smtp_connection()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/surveys/{survey_id}/emails/test")
+def send_test_survey_email(
+    survey_id: int,
+    payload: SurveyEmailTestRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """관리자/연구원 본인 메일로 1건 시험 발송하여 스팸함·링크 동작 확인."""
+    survey = db.get(Survey, survey_id)
+    if not survey:
+        raise HTTPException(status_code=404, detail="설문을 찾을 수 없습니다.")
+
+    recipients = parse_recipient_emails(payload.to_email)
+    if not recipients:
+        raise HTTPException(status_code=400, detail="유효한 테스트 수신 이메일 주소를 입력해 주세요.")
+
+    sample_inv: SurveyInvitation | None = None
+    if payload.company_id:
+        sample_inv = (
+            db.query(SurveyInvitation)
+            .options(selectinload(SurveyInvitation.company))
+            .filter(SurveyInvitation.survey_id == survey_id, SurveyInvitation.company_id == payload.company_id)
+            .first()
+        )
+    if not sample_inv:
+        sample_inv = (
+            db.query(SurveyInvitation)
+            .options(selectinload(SurveyInvitation.company))
+            .filter(SurveyInvitation.survey_id == survey_id)
+            .order_by(SurveyInvitation.id.asc())
+            .first()
+        )
+
+    company_name = sample_inv.company.name if (sample_inv and sample_inv.company) else "테스트기업"
+    contact_name = (sample_inv.company.contact_name if (sample_inv and sample_inv.company) else "") or "담당자"
+    survey_url = (
+        _build_survey_url(sample_inv.token)
+        if sample_inv
+        else f"{get_settings().public_base_url.rstrip('/')}/survey"
+    )
+    cfg = get_settings()
+
+    subject, plain_body, html_body = render_survey_email(
+        subject_template=payload.subject or DEFAULT_SURVEY_SUBJECT,
+        body_template=payload.body or DEFAULT_SURVEY_BODY,
+        company_name=company_name,
+        survey_url=survey_url,
+        survey_title=survey.title,
+        contact_name=contact_name,
+        from_email=cfg.effective_smtp_from_email,
+        is_test=True,
+    )
+
+    recipient_str = ", ".join(recipients)
+    try:
+        send_smtp_email(
+            to_emails=recipients,
+            subject=subject,
+            plain_body=plain_body,
+            html_body=html_body,
+            override_settings=cfg,
+        )
+        db.add(
+            SurveyEmailLog(
+                survey_id=survey_id,
+                invitation_id=sample_inv.id if sample_inv else None,
+                company_id=sample_inv.company_id if sample_inv else None,
+                company_name=f"[테스트] {company_name}",
+                dispatch_type="TEST",
+                batch_id="",
+                recipient_email=recipient_str[:255],
+                subject=subject[:255],
+                status="SENT",
+                error_message="",
+                sent_by=current_user.email,
+            )
+        )
+        db.commit()
+        record_audit(
+            db,
+            current_user,
+            "SURVEY_EMAIL_TEST",
+            "Survey",
+            str(survey_id),
+            f"테스트 메일 발송 성공: {recipient_str}",
+            request,
+        )
+        return {
+            "status": "ok",
+            "recipient": recipient_str,
+            "subject": subject,
+            "sample_company": company_name,
+            "sample_url": survey_url,
+            "message": f"테스트 메일이 {recipient_str} 로 발송되었습니다.",
+        }
+    except Exception as exc:
+        err_msg = str(exc)[:480]
+        db.add(
+            SurveyEmailLog(
+                survey_id=survey_id,
+                invitation_id=sample_inv.id if sample_inv else None,
+                company_id=sample_inv.company_id if sample_inv else None,
+                company_name=f"[테스트] {company_name}",
+                dispatch_type="TEST",
+                batch_id="",
+                recipient_email=recipient_str[:255],
+                subject=subject[:255],
+                status="FAILED",
+                error_message=err_msg,
+                sent_by=current_user.email,
+            )
+        )
+        db.commit()
+        raise HTTPException(status_code=400, detail=err_msg) from exc
+
+
+@router.post("/api/surveys/{survey_id}/emails/send")
+def dispatch_survey_emails(
+    survey_id: int,
+    payload: SurveyEmailDispatchRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """설문 안내 메일 일괄/선택/리마인드/실패재시도 자동 발송."""
+    survey = db.get(Survey, survey_id)
+    if not survey:
+        raise HTTPException(status_code=404, detail="설문을 찾을 수 없습니다.")
+
+    cfg = get_settings()
+    if not cfg.smtp_configured:
+        raise HTTPException(
+            status_code=400,
+            detail="SMTP 발송 계정이 설정되지 않았습니다. .env에 SMTP_USER(@esgmi.com)와 SMTP_PASSWORD를 설정해 주세요.",
+        )
+
+    mode = (payload.mode or "BATCH_UNSENT").strip().upper()
+    if mode not in ("BATCH_UNSENT", "SELECTED", "REMIND", "RETRY_FAILED"):
+        raise HTTPException(status_code=400, detail=f"지원하지 않는 발송 모드입니다: {mode}")
+
+    invs = (
+        db.query(SurveyInvitation)
+        .options(selectinload(SurveyInvitation.company))
+        .filter(SurveyInvitation.survey_id == survey_id)
+        .order_by(SurveyInvitation.id.asc())
+        .all()
+    )
+
+    selected_id_set = set(payload.invitation_ids or [])
+    if mode == "SELECTED" and not selected_id_set:
+        raise HTTPException(status_code=400, detail="발송할 기업을 1개 이상 선택해 주세요.")
+
+    target_ids: list[int] = []
+    skipped_no_email = 0
+    skipped_submitted = 0
+
+    for inv in invs:
+        es = inv.email_status or "NOT_SENT"
+        has_mail = len(resolve_invitation_emails(inv)) > 0
+
+        if mode == "SELECTED":
+            if inv.id not in selected_id_set:
+                continue
+            if payload.skip_submitted and inv.status == "SUBMITTED":
+                skipped_submitted += 1
+                continue
+            if not has_mail:
+                skipped_no_email += 1
+                continue
+            target_ids.append(inv.id)
+        elif mode == "BATCH_UNSENT":
+            if payload.skip_submitted and inv.status == "SUBMITTED":
+                continue
+            if es != "NOT_SENT":
+                continue
+            if not has_mail:
+                skipped_no_email += 1
+                continue
+            target_ids.append(inv.id)
+        elif mode == "REMIND":
+            if inv.status == "SUBMITTED":
+                continue
+            if es != "SENT":
+                continue
+            if not has_mail:
+                skipped_no_email += 1
+                continue
+            target_ids.append(inv.id)
+        elif mode == "RETRY_FAILED":
+            if payload.skip_submitted and inv.status == "SUBMITTED":
+                continue
+            if es != "FAILED":
+                continue
+            if not has_mail:
+                skipped_no_email += 1
+                continue
+            target_ids.append(inv.id)
+
+    if not target_ids:
+        raise HTTPException(
+            status_code=400,
+            detail=f"발송 조건에 해당하는 유효 이메일 보유 기업이 없습니다. (이메일 미등록 제외: {skipped_no_email}개사, 기응답 제외: {skipped_submitted}개사)",
+        )
+
+    dispatch_type_map = {
+        "BATCH_UNSENT": "BATCH",
+        "SELECTED": "SELECTED",
+        "REMIND": "REMIND",
+        "RETRY_FAILED": "RETRY",
+    }
+    dispatch_type = dispatch_type_map[mode]
+    default_subj = DEFAULT_REMIND_SUBJECT if mode == "REMIND" else DEFAULT_SURVEY_SUBJECT
+    default_body = DEFAULT_REMIND_BODY if mode == "REMIND" else DEFAULT_SURVEY_BODY
+
+    try:
+        job = start_batch_dispatch(
+            survey_id=survey_id,
+            invitation_ids=target_ids,
+            dispatch_type=dispatch_type,
+            subject_tpl=payload.subject or default_subj,
+            body_tpl=payload.body or default_body,
+            sent_by=current_user.email,
+            run_async=payload.run_async,
+            db=None if payload.run_async else db,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    record_audit(
+        db,
+        current_user,
+        "SURVEY_EMAIL_DISPATCH",
+        "Survey",
+        str(survey_id),
+        f"설문 메일 발송 시작 ({mode}, 대상 {len(target_ids)}개사, 이메일미등록 제외 {skipped_no_email}개사, batch={job['batch_id']})",
+        request,
+    )
+    return {
+        "status": "ok",
+        "mode": mode,
+        "target_count": len(target_ids),
+        "skipped_no_email": skipped_no_email,
+        "skipped_submitted": skipped_submitted,
+        "job": job,
+        "message": f"총 {len(target_ids)}개사 대상으로 설문 메일 발송을 {'완료' if not payload.run_async else '시작'}했습니다.",
+    }
+
+
+@router.post("/api/surveys/{survey_id}/emails/cancel")
+def cancel_survey_email_dispatch(
+    survey_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    job = request_cancel_dispatch_job(survey_id)
+    if not job:
+        raise HTTPException(status_code=400, detail="현재 진행 중인 메일 발송 작업이 없습니다.")
+    record_audit(
+        db,
+        current_user,
+        "SURVEY_EMAIL_CANCEL",
+        "Survey",
+        str(survey_id),
+        f"일괄 메일 발송 중단 요청 (batch={job['batch_id']})",
+        request,
+    )
+    return {"status": "ok", "job": job, "message": "발송 중단 요청을 전달했습니다."}
+
+
+@router.get("/api/surveys/{survey_id}/emails/logs", response_model=list[SurveyEmailLogOut])
+def list_survey_email_logs(
+    survey_id: int,
+    dispatch_type: str = Query(""),
+    status_filter: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(200, ge=1, le=1000),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    query = db.query(SurveyEmailLog).filter(SurveyEmailLog.survey_id == survey_id)
+    if dispatch_type:
+        query = query.filter(SurveyEmailLog.dispatch_type == dispatch_type.upper())
+    if status_filter:
+        query = query.filter(SurveyEmailLog.status == status_filter.upper())
+    rows = query.order_by(SurveyEmailLog.id.desc()).limit(limit).all()
+
+    is_viewer = current_user.role == "VIEWER"
+    q_low = q.strip().lower()
+    out: list[SurveyEmailLogOut] = []
+    for r in rows:
+        if q_low and q_low not in (r.company_name or "").lower() and q_low not in (r.recipient_email or "").lower():
+            continue
+        item = SurveyEmailLogOut.model_validate(r)
+        if is_viewer:
+            item.recipient_email = _mask_email_list(item.recipient_email)
+        out.append(item)
+    return out
 
 
 # --- 외부 기업 공개 응답 엔드포인트 (로그인 불필요) ---

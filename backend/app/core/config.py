@@ -42,9 +42,34 @@ class Settings(BaseSettings):
     opendart_api_key: str = ""
     dart_api_key: str = ""
 
+    # 설문조사 자동 발송 SMTP 설정 (@esgmi.com 회사 메일 — Daum Smartwork 기본값)
+    smtp_host: str = "smtp.daum.net"
+    smtp_port: int = 465
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_use_ssl: bool = True
+    smtp_use_tls: bool = False
+    smtp_from_name: str = "ESG경영연구원 슬립테크 조사팀"
+    smtp_from_email: str = ""
+    smtp_reply_to: str = ""
+    smtp_send_delay_seconds: float = 1.2
+    smtp_timeout_seconds: int = 15
+
     @property
     def effective_opendart_key(self) -> str:
         return (self.opendart_api_key or self.dart_api_key or "").strip()
+
+    @property
+    def effective_smtp_from_email(self) -> str:
+        return (self.smtp_from_email or self.smtp_user or "").strip()
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(
+            self.smtp_host.strip()
+            and self.smtp_user.strip()
+            and self.smtp_password.strip()
+        )
 
     @property
     def cors_origins(self) -> list[str]:

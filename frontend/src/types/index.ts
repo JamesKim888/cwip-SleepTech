@@ -216,9 +216,83 @@ export interface SurveyInvitation {
   survey_url: string;
   respondent_name: string;
   respondent_email: string;
+  company_email: string;
+  has_valid_email: boolean;
   status: string;
   submitted_at: string | null;
+  email_status: 'NOT_SENT' | 'SENT' | 'FAILED' | string;
+  email_send_count: number;
+  last_sent_at: string | null;
+  last_sent_to: string;
+  last_email_error: string;
   response?: SurveyResponseData | null;
+}
+
+export interface EmailDispatchJob {
+  batch_id: string;
+  survey_id: number;
+  dispatch_type: string;
+  status: 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED' | string;
+  total: number;
+  processed: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  current_company: string;
+  started_by: string;
+  started_at: string;
+  finished_at: string | null;
+  cancel_requested: boolean;
+}
+
+export interface SurveyEmailStatus {
+  survey_id: number;
+  survey_title: string;
+  public_base_url: string;
+  smtp: {
+    configured: boolean;
+    host: string;
+    port: number;
+    use_ssl: boolean;
+    use_tls: boolean;
+    from_name: string;
+    from_email: string;
+    reply_to: string;
+    send_delay_seconds: number;
+  };
+  templates: {
+    default_subject: string;
+    default_body: string;
+    remind_subject: string;
+    remind_body: string;
+  };
+  summary: {
+    total_invitations: number;
+    with_email: number;
+    without_email: number;
+    not_sent_eligible: number;
+    sent_count: number;
+    failed_count: number;
+    remind_eligible: number;
+    submitted_count: number;
+  };
+  active_job: EmailDispatchJob | null;
+}
+
+export interface SurveyEmailLog {
+  id: number;
+  survey_id: number;
+  invitation_id: number | null;
+  company_id: number | null;
+  company_name: string;
+  dispatch_type: string;
+  batch_id: string;
+  recipient_email: string;
+  subject: string;
+  status: 'SENT' | 'FAILED' | 'SKIPPED' | string;
+  error_message: string;
+  sent_by: string;
+  created_at: string;
 }
 
 export const CATEGORY_LABELS: Record<string, string> = {

@@ -217,11 +217,34 @@ class SurveyInvitation(Base):
     respondent_email = Column(String(120), default="")
     status = Column(String(20), default="PENDING", index=True)  # PENDING | IN_PROGRESS | SUBMITTED
     submitted_at = Column(DateTime(timezone=True), nullable=True)
+    email_status = Column(String(20), default="NOT_SENT", index=True)  # NOT_SENT | SENT | FAILED
+    email_send_count = Column(Integer, default=0)
+    last_sent_at = Column(DateTime(timezone=True), nullable=True)
+    last_sent_to = Column(String(255), default="")
+    last_email_error = Column(String(500), default="")
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
     survey = relationship("Survey", back_populates="invitations")
     company = relationship("Company", back_populates="invitations")
     response = relationship("SurveyResponse", back_populates="invitation", uselist=False, cascade="all, delete-orphan")
+
+
+class SurveyEmailLog(Base):
+    __tablename__ = "survey_email_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    survey_id = Column(Integer, ForeignKey("surveys.id", ondelete="CASCADE"), nullable=False, index=True)
+    invitation_id = Column(Integer, ForeignKey("survey_invitations.id", ondelete="SET NULL"), nullable=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id", ondelete="SET NULL"), nullable=True, index=True)
+    company_name = Column(String(160), default="")
+    dispatch_type = Column(String(20), nullable=False, index=True)  # TEST | BATCH | SELECTED | REMIND | RETRY
+    batch_id = Column(String(40), default="", index=True)
+    recipient_email = Column(String(255), default="")
+    subject = Column(String(255), default="")
+    status = Column(String(20), nullable=False, index=True)  # SENT | FAILED | SKIPPED
+    error_message = Column(String(500), default="")
+    sent_by = Column(String(120), default="")
+    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
 
 class SurveyResponse(Base):

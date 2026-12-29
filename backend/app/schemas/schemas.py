@@ -392,9 +392,49 @@ class InvitationOut(BaseModel):
     survey_url: str = ""
     respondent_name: str
     respondent_email: str
+    company_email: str = ""
+    has_valid_email: bool = False
     status: str
     submitted_at: datetime | None = None
+    email_status: str = "NOT_SENT"
+    email_send_count: int = 0
+    last_sent_at: datetime | None = None
+    last_sent_to: str = ""
+    last_email_error: str = ""
     response: SurveyResponseOut | None = None
+
+
+class SurveyEmailTestRequest(BaseModel):
+    to_email: str
+    subject: str = ""
+    body: str = ""
+    company_id: int | None = None
+
+
+class SurveyEmailDispatchRequest(BaseModel):
+    mode: str = "BATCH_UNSENT"  # BATCH_UNSENT | SELECTED | REMIND | RETRY_FAILED
+    invitation_ids: list[int] = Field(default_factory=list)
+    subject: str = ""
+    body: str = ""
+    skip_submitted: bool = True
+    run_async: bool = True
+
+
+class SurveyEmailLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    survey_id: int
+    invitation_id: int | None = None
+    company_id: int | None = None
+    company_name: str = ""
+    dispatch_type: str
+    batch_id: str = ""
+    recipient_email: str = ""
+    subject: str = ""
+    status: str
+    error_message: str = ""
+    sent_by: str = ""
+    created_at: datetime
 
 
 class AuditLogOut(BaseModel):

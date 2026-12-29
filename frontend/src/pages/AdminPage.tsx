@@ -256,6 +256,7 @@ export default function AdminPage() {
                 ['금융감독원 OpenDART API', config.integrations.opendart_configured, '미설정'],
                 ['특허청 KIPRIS API', config.integrations.kipris_configured, '미설정'],
                 ['국가R&D NTIS API', config.integrations.ntis_configured, '미설정'],
+                ['설문 발송 SMTP (@esgmi.com)', config.integrations.smtp_configured, '미설정'],
                 ['전용 KMS 암호화키', config.integrations.kms_explicit_configured, '기본 파생키'],
                 ['텔레그램 보안경보', config.integrations.telegram_alert_configured, '미설정'],
               ].map(([name, active, inactiveLabel]: any) => (

@@ -15,16 +15,28 @@ settings = get_settings()
 
 
 def _ensure_company_json_columns() -> None:
-    """기존 운영 SQLite/Postgres DB에 신규 JSON 컬럼(patent_records, rnd_records)이 없으면 자동 추가."""
+    """기존 운영 SQLite/Postgres DB에 신규 컬럼이 없으면 자동 추가."""
     insp = inspect(engine)
-    if "companies" not in insp.get_table_names():
-        return
-    existing_cols = {c["name"] for c in insp.get_columns("companies")}
+    table_names = set(insp.get_table_names())
     with engine.begin() as conn:
-        if "patent_records" not in existing_cols:
-            conn.execute(text("ALTER TABLE companies ADD COLUMN patent_records JSON DEFAULT '[]'"))
-        if "rnd_records" not in existing_cols:
-            conn.execute(text("ALTER TABLE companies ADD COLUMN rnd_records JSON DEFAULT '[]'"))
+        if "companies" in table_names:
+            existing_cols = {c["name"] for c in insp.get_columns("companies")}
+            if "patent_records" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN patent_records JSON DEFAULT '[]'"))
+            if "rnd_records" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN rnd_records JSON DEFAULT '[]'"))
+        if "survey_invitations" in table_names:
+            inv_cols = {c["name"] for c in insp.get_columns("survey_invitations")}
+            if "email_status" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN email_status VARCHAR(20) DEFAULT 'NOT_SENT'"))
+            if "email_send_count" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN email_send_count INTEGER DEFAULT 0"))
+            if "last_sent_at" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN last_sent_at TIMESTAMP"))
+            if "last_sent_to" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN last_sent_to VARCHAR(255) DEFAULT ''"))
+            if "last_email_error" not in inv_cols:
+                conn.execute(text("ALTER TABLE survey_invitations ADD COLUMN last_email_error VARCHAR(500) DEFAULT ''"))
 
 
 @asynccontextmanager
