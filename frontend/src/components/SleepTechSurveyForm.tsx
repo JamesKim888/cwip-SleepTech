@@ -29,6 +29,46 @@ import {
   SURVEY_TITLE,
 } from '../data/surveyFormSchema';
 
+const COMPANY_PHONE_REGEX = /^(02-\d{3,4}-\d{4}|0\d{2}-\d{3,4}-\d{4}|1[568]\d{2}-\d{4})$/;
+const MOBILE_PHONE_REGEX = /^(010-\d{4}-\d{4}|01[16789]-\d{3,4}-\d{4})$/;
+
+function formatCompanyPhone(raw: string): string {
+  const d = raw.replace(/\D/g, '');
+  if (!d) return '';
+  // 대표번호 (15xx, 16xx, 18xx): 4-4 (최대 8자리)
+  if (/^1[568]/.test(d)) {
+    const s = d.slice(0, 8);
+    return s.length <= 4 ? s : `${s.slice(0, 4)}-${s.slice(4)}`;
+  }
+  // 서울(02): 2-3-4 또는 2-4-4 (최대 10자리)
+  if (d.startsWith('02')) {
+    const s = d.slice(0, 10);
+    if (s.length <= 2) return s;
+    if (s.length <= 5) return `${s.slice(0, 2)}-${s.slice(2)}`;
+    if (s.length <= 9) return `${s.slice(0, 2)}-${s.slice(2, 5)}-${s.slice(5)}`;
+    return `${s.slice(0, 2)}-${s.slice(2, 6)}-${s.slice(6)}`;
+  }
+  // 지역번호(031~064)·인터넷전화(070)·휴대폰(010): 3-3-4 또는 3-4-4 (최대 11자리)
+  const s = d.slice(0, 11);
+  if (s.length <= 3) return s;
+  if (s.length <= 6) return `${s.slice(0, 3)}-${s.slice(3)}`;
+  if (s.length <= 10) return `${s.slice(0, 3)}-${s.slice(3, 6)}-${s.slice(6)}`;
+  return `${s.slice(0, 3)}-${s.slice(3, 7)}-${s.slice(7)}`;
+}
+
+function formatMobilePhone(raw: string): string {
+  const d = raw.replace(/\D/g, '').slice(0, 11);
+  if (!d) return '';
+  if (d.length <= 3) return d;
+  if (d.startsWith('010')) {
+    if (d.length <= 7) return `${d.slice(0, 3)}-${d.slice(3)}`;
+    return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
+  }
+  if (d.length <= 6) return `${d.slice(0, 3)}-${d.slice(3)}`;
+  if (d.length <= 10) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+  return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
+}
+
 const STEPS = [
   { id: 0, short: '조사 안내', title: SURVEY_TITLE },
   { id: 1, short: 'PART 1 (Q1~Q3)', title: 'PART 1. 기업 일반현황 및 응답자 정보 (Q1~Q3)' },
@@ -54,7 +94,15 @@ export default function SleepTechSurveyForm({
   onSubmit,
 }: Props) {
   const [step, setStep] = useState(isProxyMode ? 1 : 0);
-  const [ans, setAns] = useState<FullSurveyAnswers>(initialAnswers);
+  const [ans, setAns] = useState<FullSurveyAnswers>(() => ({
+    ...initialAnswers,
+    q3_4_company_phone: initialAnswers.q3_4_company_phone
+      ? formatCompanyPhone(initialAnswers.q3_4_company_phone)
+      : '',
+    q3_5_mobile: initialAnswers.q3_5_mobile
+      ? formatMobilePhone(initialAnswers.q3_5_mobile)
+      : '',
+  }));
   const [err, setErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -107,7 +155,13 @@ export default function SleepTechSurveyForm({
         return 'Q3-3. 기타 부서명을 입력해 주세요.';
       }
       if (!ans.q3_4_company_phone.trim()) return 'Q3-4. 회사 전화번호를 입력해 주세요.';
+      if (!COMPANY_PHONE_REGEX.test(ans.q3_4_company_phone.trim())) {
+        return 'Q3-4. 회사 전화번호 형식을 맞춰 입력해 주세요. (예: 02-000-0000, 055-000-0000, 1577-0000)';
+      }
       if (!ans.q3_5_mobile.trim()) return 'Q3-5. 개인 휴대폰 번호를 입력해 주세요.';
+      if (!MOBILE_PHONE_REGEX.test(ans.q3_5_mobile.trim())) {
+        return 'Q3-5. 개인 휴대폰 번호를 010-0000-0000 형식으로 정확히 입력해 주세요.';
+      }
       if (!ans.q3_6_email.trim()) return 'Q3-6. 이메일 주소를 입력해 주세요.';
     }
     if (s === 2) {
@@ -451,13 +505,51 @@ export default function SleepTechSurveyForm({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="font-bold text-slate-800">Q3-4. 회사 전화번호 <span className="text-rose-500">*</span></label>
-                  <div className="text-[11px] text-slate-400">예: 02-000-0000 또는 055-000-0000</div>
-                  <input value={ans.q3_4_company_phone} onChange={(e) => setField('q3_4_company_phone', e.target.value)} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                  <div className="text-[11px] text-slate-400">예: 02-000-0000 또는 055-000-0000 (숫자만 입력 시 자동 하이픈)</div>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={13}
+                    placeholder="02-000-0000"
+                    value={ans.q3_4_company_phone}
+                    onChange={(e) => setField('q3_4_company_phone', formatCompanyPhone(e.target.value))}
+                    className={`w-full mt-1 px-3 py-2 border rounded-lg font-mono ${
+                      ans.q3_4_company_phone
+                        ? COMPANY_PHONE_REGEX.test(ans.q3_4_company_phone)
+                          ? 'border-emerald-400 bg-emerald-50/30'
+                          : 'border-amber-400 bg-amber-50/30'
+                        : ''
+                    }`}
+                  />
+                  {ans.q3_4_company_phone && !COMPANY_PHONE_REGEX.test(ans.q3_4_company_phone) && (
+                    <div className="text-[11px] text-amber-700 mt-1">
+                      형식: 02-000-0000 / 055-000-0000 / 055-0000-0000
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="font-bold text-slate-800">Q3-5. 개인 휴대폰 번호 (사은품 발송용) <span className="text-rose-500">*</span></label>
-                  <div className="text-[11px] text-slate-400">예: 010-0000-0000</div>
-                  <input value={ans.q3_5_mobile} onChange={(e) => setField('q3_5_mobile', e.target.value)} className="w-full mt-1 px-3 py-2 border rounded-lg" />
+                  <div className="text-[11px] text-slate-400">예: 010-0000-0000 (숫자 11자리 자동 하이픈)</div>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={13}
+                    placeholder="010-0000-0000"
+                    value={ans.q3_5_mobile}
+                    onChange={(e) => setField('q3_5_mobile', formatMobilePhone(e.target.value))}
+                    className={`w-full mt-1 px-3 py-2 border rounded-lg font-mono ${
+                      ans.q3_5_mobile
+                        ? MOBILE_PHONE_REGEX.test(ans.q3_5_mobile)
+                          ? 'border-emerald-400 bg-emerald-50/30'
+                          : 'border-amber-400 bg-amber-50/30'
+                        : ''
+                    }`}
+                  />
+                  {ans.q3_5_mobile && !MOBILE_PHONE_REGEX.test(ans.q3_5_mobile) && (
+                    <div className="text-[11px] text-amber-700 mt-1">
+                      010-0000-0000 형식으로 11자리를 입력해 주세요.
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="font-bold text-slate-800">Q3-6. 이메일 주소 <span className="text-rose-500">*</span></label>
