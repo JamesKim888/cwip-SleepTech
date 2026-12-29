@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
 from app.models.entities import (
+    AuditLog,
     Company,
     MatchingNote,
     Survey,
@@ -122,3 +123,24 @@ def seed_initial_data(db: Session) -> None:
 
     # 기존 DB 기업명에서 '(주)', '㈜', '주식회사' 일괄 정리 (운영 DB 자동 반영)
     cleanup_existing_company_names(db)
+
+    # 정식 설문 실시 전 테스트·샘플 설문결과 1회 한정 자동 초기화 (감사로그 마커로 재실행 방지)
+    reset_marker = "ONE_TIME_PRELAUNCH_SURVEY_RESET_20261229"
+    already_reset = db.query(AuditLog).filter(AuditLog.action == reset_marker).first()
+    if not already_reset:
+        deleted_cnt = db.query(SurveyResponse).delete(synchronize_session=False)
+        for inv in db.query(SurveyInvitation).all():
+            if inv.status != "PENDING" or inv.submitted_at is not None:
+                inv.status = "PENDING"
+                inv.submitted_at = None
+        db.add(
+            AuditLog(
+                user_email="system",
+                action=reset_marker,
+                target_type="SurveyResponse",
+                target_id="ALL",
+                detail=f"정식 설문 개시 전 기존 테스트·샘플 설문결과 {deleted_cnt}건 1회 일괄 삭제 완료",
+                ip_address="system",
+            )
+        )
+        db.commit()
