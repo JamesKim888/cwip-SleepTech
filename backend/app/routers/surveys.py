@@ -434,7 +434,7 @@ def submit_open_public_survey(
     ans = plain_data.get("answers_json") or {}
     company_name = clean_company_display_name(str(ans.get("q1_1_company_name", "")))
     if not company_name:
-        raise HTTPException(status_code=400, detail="Q1-1. 기업명은 필수 입력 항목입니다.")
+        raise HTTPException(status_code=400, detail="Q2-1. 기업명은 필수 입력 항목입니다.")
     ans["q1_1_company_name"] = company_name
 
     # 기존 등록 기업 매칭 (정규화 기업명 비교)

@@ -152,31 +152,31 @@ export default function SleepTechSurveyForm({
 
   const validateStep = (s: number): string | null => {
     if (s === 1) {
-      if (!ans.q3_1_name.trim()) return 'Q3-1. 응답자 성함을 입력해 주세요.';
-      if (!ans.q3_2_position.trim()) return 'Q3-2. 직위를 입력해 주세요.';
-      if (!ans.q3_4_company_phone.trim()) return 'Q3-4. 회사 전화번호를 입력해 주세요.';
+      if (!ans.q3_1_name.trim()) return 'Q1-1. 응답자 성함을 입력해 주세요.';
+      if (!ans.q3_2_position.trim()) return 'Q1-2. 직위를 입력해 주세요.';
+      if (!ans.q3_4_company_phone.trim()) return 'Q1-3. 회사 전화번호를 입력해 주세요.';
       if (!COMPANY_PHONE_REGEX.test(ans.q3_4_company_phone.trim())) {
-        return 'Q3-4. 회사 전화번호 형식을 맞춰 입력해 주세요. (예: 02-000-0000, 055-000-0000, 1577-0000)';
+        return 'Q1-3. 회사 전화번호 형식을 맞춰 입력해 주세요. (예: 02-000-0000, 055-000-0000, 1577-0000)';
       }
-      if (!ans.q3_5_mobile.trim()) return 'Q3-5. 개인 휴대폰 번호를 입력해 주세요.';
+      if (!ans.q3_5_mobile.trim()) return 'Q1-4. 개인 휴대폰 번호를 입력해 주세요.';
       if (!MOBILE_PHONE_REGEX.test(ans.q3_5_mobile.trim())) {
-        return 'Q3-5. 개인 휴대폰 번호를 010-0000-0000 형식으로 정확히 입력해 주세요.';
+        return 'Q1-4. 개인 휴대폰 번호를 010-0000-0000 형식으로 정확히 입력해 주세요.';
       }
-      if (!ans.q3_6_email.trim()) return 'Q3-6. 이메일 주소를 입력해 주세요.';
-      if (!ans.q3_3_department) return 'Q3-3. 부서를 선택해 주세요.';
+      if (!ans.q3_6_email.trim()) return 'Q1-5. 이메일 주소를 입력해 주세요.';
+      if (!ans.q3_3_department) return 'Q1-6. 부서를 선택해 주세요.';
       if (ans.q3_3_department === '기타' && !ans.q3_3_department_other.trim()) {
-        return 'Q3-3. 기타 부서명을 입력해 주세요.';
+        return 'Q1-6. 기타 부서명을 입력해 주세요.';
       }
-      if (!ans.q1_1_company_name.trim()) return 'Q1-1. 기업명을 입력해 주세요.';
-      if (!ans.q1_2_founded_year.trim()) return 'Q1-2. 설립연도를 입력해 주세요.';
-      if (!ans.q1_3_region) return 'Q1-3. 본사 소재지(시/도)를 선택해 주세요.';
+      if (!ans.q1_1_company_name.trim()) return 'Q2-1. 기업명을 입력해 주세요.';
+      if (!ans.q1_2_founded_year.trim()) return 'Q2-2. 설립연도를 입력해 주세요.';
+      if (!ans.q1_3_region) return 'Q2-3. 본사 소재지(시/도)를 선택해 주세요.';
       for (const r of Q1_4_REVENUE_ROWS) {
-        if (!ans.q1_4_revenue_grid[r]) return `Q1-4. '${r}' 매출 구간을 선택해 주세요.`;
+        if (!ans.q1_4_revenue_grid[r]) return `Q2-4. '${r}' 매출 구간을 선택해 주세요.`;
       }
       for (const r of Q1_5_STAFF_ROWS) {
-        if (!ans.q1_5_staff_grid[r]) return `Q1-5. '${r}' 구간을 선택해 주세요.`;
+        if (!ans.q1_5_staff_grid[r]) return `Q2-5. '${r}' 구간을 선택해 주세요.`;
       }
-      if (!ans.q2_company_size) return 'Q2. 기업 규모를 선택해 주세요.';
+      if (!ans.q2_company_size) return 'Q3. 기업 규모를 선택해 주세요.';
     }
     if (s === 2) {
       if (!ans.q4_primary_category) return 'Q4. 주력 분야(1순위)를 선택해 주세요.';
@@ -313,30 +313,30 @@ export default function SleepTechSurveyForm({
           </div>
         )}
 
-        {/* STEP 1: PART 1 (응답자 정보 Q3 -> 기업 일반현황 Q1~Q2) */}
+        {/* STEP 1: PART 1 (Q1 응답자 정보 -> Q2 기업 일반현황 -> Q3 기업 규모) */}
         {step === 1 && (
           <div className="space-y-4">
             <div className="bg-brand-800 text-white rounded-xl px-6 py-4">
-              <h2 className="text-base font-bold">PART 1. 응답자 정보 및 기업 일반현황 (Q3 · Q1~Q2)</h2>
+              <h2 className="text-base font-bold">PART 1. 응답자 정보 및 기업 일반현황 (Q1~Q3)</h2>
               <p className="text-xs text-blue-200 mt-0.5">설문 응답 담당자 정보 및 귀사의 기본 현황을 입력해 주세요. (모든 항목 필수)</p>
             </div>
 
-            {/* Q3 응답자 정보 (최상단 배치, Q3-3 부서는 Q3 마지막 위치) */}
+            {/* Q1 응답자 정보 (Q1-1~Q1-6, 부서는 Q1-6 마지막 위치) */}
             <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 text-xs">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="font-bold text-slate-800">Q3-1. 응답자 성함 <span className="text-rose-500">*</span></label>
+                  <label className="font-bold text-slate-800">Q1-1. 응답자 성함 <span className="text-rose-500">*</span></label>
                   <input value={ans.q3_1_name} onChange={(e) => setField('q3_1_name', e.target.value)} className="w-full mt-1.5 px-3 py-2 border rounded-lg" />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-800">Q3-2. 직위 <span className="text-rose-500">*</span></label>
+                  <label className="font-bold text-slate-800">Q1-2. 직위 <span className="text-rose-500">*</span></label>
                   <input value={ans.q3_2_position} onChange={(e) => setField('q3_2_position', e.target.value)} placeholder="예: 대표이사, 팀장, 연구소장" className="w-full mt-1.5 px-3 py-2 border rounded-lg" />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="font-bold text-slate-800">Q3-4. 회사 전화번호 <span className="text-rose-500">*</span></label>
+                  <label className="font-bold text-slate-800">Q1-3. 회사 전화번호 <span className="text-rose-500">*</span></label>
                   <div className="text-[11px] text-slate-400">예: 02-000-0000 또는 055-000-0000 (숫자만 입력 시 자동 하이픈)</div>
                   <input
                     type="tel"
@@ -360,7 +360,7 @@ export default function SleepTechSurveyForm({
                   )}
                 </div>
                 <div>
-                  <label className="font-bold text-slate-800">Q3-5. 개인 휴대폰 번호 (사은품 발송용) <span className="text-rose-500">*</span></label>
+                  <label className="font-bold text-slate-800">Q1-4. 개인 휴대폰 번호 (사은품 발송용) <span className="text-rose-500">*</span></label>
                   <div className="text-[11px] text-slate-400">예: 010-0000-0000 (숫자 11자리 자동 하이픈)</div>
                   <input
                     type="tel"
@@ -384,14 +384,14 @@ export default function SleepTechSurveyForm({
                   )}
                 </div>
                 <div>
-                  <label className="font-bold text-slate-800">Q3-6. 이메일 주소 <span className="text-rose-500">*</span></label>
+                  <label className="font-bold text-slate-800">Q1-5. 이메일 주소 <span className="text-rose-500">*</span></label>
                   <div className="text-[11px] text-slate-400">공식 회사 또는 담당자 이메일</div>
                   <input type="email" value={ans.q3_6_email} onChange={(e) => setField('q3_6_email', e.target.value)} className="w-full mt-1 px-3 py-2 border rounded-lg" />
                 </div>
               </div>
 
               <div className="space-y-2 pt-1">
-                <div className="font-bold text-slate-800">Q3-3. 부서 <span className="text-rose-500">*</span></div>
+                <div className="font-bold text-slate-800">Q1-6. 부서 <span className="text-rose-500">*</span></div>
                 <div className="flex flex-wrap items-center gap-2">
                   {Q3_3_DEPARTMENTS.map((opt) => (
                     <label
@@ -424,10 +424,10 @@ export default function SleepTechSurveyForm({
               </div>
             </div>
 
-            {/* Q1 기업 일반현황 */}
+            {/* Q2 기업 일반현황 */}
             <div className="bg-white rounded-xl border border-slate-200 p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <div>
-                <label className="font-bold text-slate-800">Q1-1. 기업명 <span className="text-rose-500">*</span></label>
+                <label className="font-bold text-slate-800">Q2-1. 기업명 <span className="text-rose-500">*</span></label>
                 <input
                   list="company-name-datalist"
                   autoComplete="off"
@@ -446,7 +446,7 @@ export default function SleepTechSurveyForm({
                 )}
               </div>
               <div>
-                <label className="font-bold text-slate-800">Q1-2. 설립연도 (예: 2020) <span className="text-rose-500">*</span></label>
+                <label className="font-bold text-slate-800">Q2-2. 설립연도 (예: 2020) <span className="text-rose-500">*</span></label>
                 <input
                   value={ans.q1_2_founded_year}
                   onChange={(e) => setField('q1_2_founded_year', e.target.value)}
@@ -455,7 +455,7 @@ export default function SleepTechSurveyForm({
                 />
               </div>
               <div>
-                <label className="font-bold text-slate-800">Q1-3. 본사 소재지 (시/도 선택) <span className="text-rose-500">*</span></label>
+                <label className="font-bold text-slate-800">Q2-3. 본사 소재지 (시/도 선택) <span className="text-rose-500">*</span></label>
                 <select
                   value={ans.q1_3_region}
                   onChange={(e) => setField('q1_3_region', e.target.value)}
@@ -469,10 +469,10 @@ export default function SleepTechSurveyForm({
               </div>
             </div>
 
-            {/* Q1-4 3개년 매출 현황 그리드 */}
+            {/* Q2-4 3개년 매출 현황 그리드 */}
             <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
               <div>
-                <div className="text-xs font-bold text-slate-800">Q1-4. 3개년 매출 현황 (2026년 12월 기준) <span className="text-rose-500">*</span></div>
+                <div className="text-xs font-bold text-slate-800">Q2-4. 3개년 매출 현황 (2026년 12월 기준) <span className="text-rose-500">*</span></div>
                 <div className="text-[11px] text-slate-500">연도별 해당 매출 구간을 선택해 주세요.</div>
               </div>
               <div className="overflow-x-auto">
@@ -509,10 +509,10 @@ export default function SleepTechSurveyForm({
               </div>
             </div>
 
-            {/* Q1-5 인원 현황 그리드 */}
+            {/* Q2-5 인원 현황 그리드 */}
             <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
               <div>
-                <div className="text-xs font-bold text-slate-800">Q1-5. 인원 현황 (2026년 12월 기준) <span className="text-rose-500">*</span></div>
+                <div className="text-xs font-bold text-slate-800">Q2-5. 인원 현황 (2026년 12월 기준) <span className="text-rose-500">*</span></div>
                 <div className="text-[11px] text-slate-500">총 인원 및 슬립테크 종사 인원 구간을 선택해 주세요.</div>
               </div>
               <div className="overflow-x-auto">
@@ -549,9 +549,9 @@ export default function SleepTechSurveyForm({
               </div>
             </div>
 
-            {/* Q2 기업 규모 */}
+            {/* Q3 기업 규모 */}
             <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2.5 text-xs">
-              <div className="font-bold text-slate-800">Q2. 기업 규모 <span className="text-rose-500">*</span></div>
+              <div className="font-bold text-slate-800">Q3. 기업 규모 <span className="text-rose-500">*</span></div>
               <div className="flex flex-wrap gap-2">
                 {Q2_SIZES.map((opt) => (
                   <label

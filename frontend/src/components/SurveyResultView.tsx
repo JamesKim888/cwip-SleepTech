@@ -24,7 +24,7 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
         <div className="flex items-center justify-between border-b pb-2.5">
           <h2 className="text-sm font-bold text-brand-800 flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            PART 1. 응답자 정보 및 기업 일반현황 (Q3 · Q1~Q2)
+            PART 1. 응답자 정보 및 기업 일반현황 (Q1~Q3)
           </h2>
           <span className="text-[11px] text-slate-500">
             응답채널: <strong>{response.submitted_channel === 'ONLINE' ? '온라인 직접 응답' : '연구원 대리입력'}</strong> ·{' '}
@@ -33,23 +33,23 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 p-3 rounded-lg bg-blue-50/40 border border-blue-100">
-          <div><span className="text-slate-500">Q3-1. 응답자 성함:</span> <strong>{a.q3_1_name || response.respondent_name || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-2. 직위:</span> <strong>{a.q3_2_position || response.respondent_position || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-4. 회사 전화번호:</span> <strong>{a.q3_4_company_phone || response.respondent_phone || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-5. 휴대폰(사은품용):</span> <strong>{a.q3_5_mobile || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-6. 이메일:</span> <strong>{a.q3_6_email || response.respondent_email || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-3. 부서:</span> <strong>{deptLabel}</strong></div>
+          <div><span className="text-slate-500">Q1-1. 응답자 성함:</span> <strong>{a.q3_1_name || response.respondent_name || '-'}</strong></div>
+          <div><span className="text-slate-500">Q1-2. 직위:</span> <strong>{a.q3_2_position || response.respondent_position || '-'}</strong></div>
+          <div><span className="text-slate-500">Q1-3. 회사 전화번호:</span> <strong>{a.q3_4_company_phone || response.respondent_phone || '-'}</strong></div>
+          <div><span className="text-slate-500">Q1-4. 휴대폰(사은품용):</span> <strong>{a.q3_5_mobile || '-'}</strong></div>
+          <div><span className="text-slate-500">Q1-5. 이메일:</span> <strong>{a.q3_6_email || response.respondent_email || '-'}</strong></div>
+          <div><span className="text-slate-500">Q1-6. 부서:</span> <strong>{deptLabel}</strong></div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q1-1. 기업명</span><strong className="text-sm text-slate-900">{a.q1_1_company_name || '-'}</strong></div>
-          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q1-2. 설립연도 / Q2. 기업규모</span><strong>{a.q1_2_founded_year || '-'}년 · {a.q2_company_size || '-'}</strong></div>
-          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q1-3. 본사 소재지</span><strong>{a.q1_3_region || '-'}</strong></div>
+          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-1. 기업명</span><strong className="text-sm text-slate-900">{a.q1_1_company_name || '-'}</strong></div>
+          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-2. 설립연도 / Q3. 기업규모</span><strong>{a.q1_2_founded_year || '-'}년 · {a.q2_company_size || '-'}</strong></div>
+          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-3. 본사 소재지</span><strong>{a.q1_3_region || '-'}</strong></div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="border rounded-lg overflow-hidden">
-            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q1-4. 3개년 매출 현황</div>
+            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q2-4. 3개년 매출 현황</div>
             <div className="divide-y">
               {Q1_4_REVENUE_ROWS.map((r) => (
                 <div key={r} className="px-3 py-2 flex justify-between">
@@ -61,7 +61,7 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
           </div>
 
           <div className="border rounded-lg overflow-hidden">
-            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q1-5. 인원 현황</div>
+            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q2-5. 인원 현황</div>
             <div className="divide-y">
               {Q1_5_STAFF_ROWS.map((r) => (
                 <div key={r} className="px-3 py-2 flex justify-between">
