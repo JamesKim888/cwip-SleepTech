@@ -11,6 +11,7 @@ import DiscoveryPage from './pages/DiscoveryPage';
 import ExportsPage from './pages/ExportsPage';
 import LoginPage from './pages/LoginPage';
 import PublicSurveyPage from './pages/PublicSurveyPage';
+import SurveyAnalysisPage from './pages/SurveyAnalysisPage';
 import SurveysPage from './pages/SurveysPage';
 import { User } from './types';
 
@@ -62,6 +63,7 @@ export default function App() {
                   <Route path="/companies/:id" element={<CompanyDetailPage />} />
                   <Route path="/companies/:id/survey" element={<CompanySurveyResultPage />} />
                   <Route path="/surveys" element={<SurveysPage />} />
+                  <Route path="/survey-analysis" element={<SurveyAnalysisPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
                   <Route path="/exports" element={<ExportsPage />} />
                   <Route path="/admin" element={<AdminPage />} />

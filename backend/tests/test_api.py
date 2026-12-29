@@ -191,10 +191,28 @@ def test_full_sleeptech_workflow():
         )
         assert open_post.status_code == 200, open_post.text
 
-        # 7. 생태계 분석 대시보드 & 성과물(Excel / DOCX) 다운로드
+        # 7. 생태계 분석 대시보드 & 설문 항목별(Q1~Q19) 분석 API & 성과물(Excel / DOCX) 다운로드
         overview = client.get("/api/analytics/overview", headers=admin_hdr)
         assert overview.status_code == 200
         assert overview.json()["kpis"]["active_sleeptech"] >= 11
+
+        survey_items = client.get("/api/analytics/survey-items", headers=admin_hdr)
+        assert survey_items.status_code == 200, survey_items.text
+        si = survey_items.json()
+        assert si["meta"]["total_submitted"] >= 2
+        assert si["meta"]["filtered_count"] == si["meta"]["total_submitted"]
+        assert len(si["part3"]["q9_severity"]) == 6
+        assert len(si["part4"]["q14_regions_compare"]) == 9
+        assert "size_x_interest" in si["cross_tabs"]
+        assert "full_summary" in si["report_draft_snippets"]
+        assert len(si["open_ended"]) == si["meta"]["filtered_count"]
+
+        survey_items_filtered = client.get(
+            "/api/analytics/survey-items?interest_q16=1_적극참여희망",
+            headers=admin_hdr,
+        )
+        assert survey_items_filtered.status_code == 200
+        assert survey_items_filtered.json()["meta"]["filtered_count"] >= 2
 
         xlsx = client.get("/api/exports/excel", headers=admin_hdr)
         assert xlsx.status_code == 200

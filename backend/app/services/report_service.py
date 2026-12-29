@@ -104,48 +104,58 @@ def generate_analysis_report_docx(db: Session) -> bytes:
         + ", ".join(f"{SIZE_LABELS.get(k, k)} {v}개사" for k, v in size_counter.items())
     )
 
-    # 3. 기업 수요조사 및 애로사항 분석
-    doc.add_heading("3. 기업 대상 수요조사 및 애로사항 분석", level=1)
+    # 3. 기업 수요조사 및 애로사항 분석 (구글 설문지 Q1~Q19 문항별 정량 집계)
+    from app.routers.analytics import compute_survey_item_analytics
+
+    sa = compute_survey_item_analytics(db)
+    draft = sa["report_draft_snippets"]
+
+    doc.add_heading("3. 기업 대상 수요조사 항목별 분석 (Q1~Q19)", level=1)
     doc.add_paragraph(
         f"총 발송 {len(invitations)}개사 중 {len(submitted)}개사가 응답을 완료하였습니다 "
         f"(응답률 {round(len(submitted)/max(1,len(invitations))*100, 1)}%)."
     )
-    pain_counter: Counter = Counter()
-    region_counter: Counter = Counter()
-    demand_counter: Counter = Counter()
-    interest_counter: Counter = Counter()
-    for inv in submitted:
-        r = inv.response
-        for p in (r.pain_points or []):
-            pain_counter[p] += 1
-        for reg in (r.target_regions or []):
-            region_counter[reg] += 1
-        for d in (r.global_demands or []):
-            demand_counter[d] += 1
-        interest_counter[r.program_interest] += 1
+    doc.add_paragraph(draft["part1"])
+    doc.add_paragraph(draft["part2"])
 
-    pain_rows = [
-        [PAIN_POINT_LABELS.get(k, k), f"{cnt}건", f"{round(cnt/max(1,len(submitted))*100, 1)}%"]
-        for k, cnt in pain_counter.most_common()
-    ] or [["응답 데이터 없음", "0건", "0.0%"]]
-    _add_styled_table(doc, ["주요 애로사항 항목", "응답 수", "응답기업 대비 비중"], pain_rows)
+    doc.add_heading("3-1. 분야별 애로사항 심각도 (Q9, 5점 척도) 및 시급 과제 (Q10)", level=2)
+    doc.add_paragraph(draft["part3"])
+    q9_rows = [
+        [r["item"], f"{r['avg_score']}점", f"{r['high_count']}개사 ({r['high_ratio']}%)"]
+        for r in sa["part3"]["q9_severity"]
+    ] or [["응답 없음", "-", "-"]]
+    _add_styled_table(doc, ["애로사항 분야 (Q9)", "평균 심각도(5점)", "심각(4~5점) 응답"], q9_rows)
 
     doc.add_paragraph("")
-    demand_rows = [
-        [k, f"{cnt}건"] for k, cnt in demand_counter.most_common()
-    ] or [["응답 데이터 없음", "0건"]]
-    _add_styled_table(doc, ["국제협력·해외진출 지원 수요", "응답 수"], demand_rows)
+    q10_rows = [
+        [r["label"], f"{r['count']}건", f"{r['ratio']}%"]
+        for r in sa["part3"]["q10_urgent_pains"]
+        if r["count"] > 0
+    ] or [["응답 없음", "0건", "0.0%"]]
+    _add_styled_table(doc, ["가장 시급한 애로사항 (Q10, 최대 2개)", "응답 수", "응답기업 대비 비중"], q10_rows)
 
-    doc.add_paragraph(
-        "진출 희망 주요 국가·지역: "
-        + (", ".join(f"{k}({v}건)" for k, v in region_counter.most_common(6)) or "집계 중")
-    )
-    doc.add_paragraph(
-        f"AI 기반 슬립테크 국제협력 실증 확산 지원사업 참여 의향: "
-        f"높음(HIGH) {interest_counter.get('HIGH', 0)}개사, "
-        f"보통(MEDIUM) {interest_counter.get('MEDIUM', 0)}개사, "
-        f"낮음(LOW) {interest_counter.get('LOW', 0)}개사"
-    )
+    doc.add_heading("3-2. 해외 진출 현황·계획 (Q14) 및 국제협력·지원 수요 (Q16~Q18)", level=2)
+    doc.add_paragraph(draft["part4"])
+    q14_rows = [
+        [r["region"], f"{r['current_count']}개사 ({r['current_ratio']}%)", f"{r['planned_count']}개사 ({r['planned_ratio']}%)"]
+        for r in sa["part4"]["q14_regions_compare"]
+        if r["current_count"] > 0 or r["planned_count"] > 0
+    ] or [["응답 없음", "-", "-"]]
+    _add_styled_table(doc, ["권역 (Q14)", "현재 진출(Q14-1)", "향후 진출계획(Q14-2)"], q14_rows)
+
+    doc.add_paragraph("")
+    q17_rows = [
+        [r["label"], f"{r['count']}건", f"{r['ratio']}%"]
+        for r in sa["part4"]["q17_preferred_programs"]
+        if r["count"] > 0
+    ] or [["응답 없음", "0건", "0.0%"]]
+    _add_styled_table(doc, ["우선 희망 지원 프로그램 (Q17)", "응답 수", "비중"], q17_rows)
+
+    doc.add_paragraph("")
+    pain_counter: Counter = Counter()
+    for inv in submitted:
+        for p in (inv.response.pain_points or []):
+            pain_counter[p] += 1
 
     # 4. 국제협력·해외실증 우선 연계 후보기업
     doc.add_heading("4. 국제협력 및 해외실증 확산 지원사업 우선 연계 후보기업", level=1)
