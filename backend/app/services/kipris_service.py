@@ -226,23 +226,46 @@ def verify_company_patents_via_kipris(company_name: str) -> dict[str, Any]:
         }
 
     sleep_items = []
+    other_items = []
     recent_sleep = 0
     for p in items:
         combined = f"{p['inventionTitle']} {p['astrtCont']}".lower()
-        if any(term in combined for term in SLEEP_FILTER_TERMS):
-            sleep_items.append(p)
-            if _is_recent_3y(p["applicationDate"]):
-                recent_sleep += 1
-
-    highlights = [
-        {
-            "application_number": p["applicationNumber"],
-            "application_date": p["applicationDate"],
+        is_sleep = any(term in combined for term in SLEEP_FILTER_TERMS)
+        is_recent = _is_recent_3y(p["applicationDate"])
+        app_no = (p.get("applicationNumber") or "").strip()
+        raw_date = re.sub(r"\D", "", p.get("applicationDate") or "")
+        fmt_date = (
+            f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"
+            if len(raw_date) >= 8
+            else (p.get("applicationDate") or "")
+        )
+        link = (
+            f"https://kpat.kipris.or.kr/kpat/biblioa.do?method=biblioFrame&applno={urllib.parse.quote(app_no)}"
+            if app_no
+            else f"https://www.kipris.or.kr/khome/search/searchResult.do?query={urllib.parse.quote(p['inventionTitle'] or clean_name)}"
+        )
+        rec = {
+            "application_number": app_no,
+            "application_date": fmt_date,
             "title": p["inventionTitle"],
             "status": p["registerStatus"],
+            "ipc": p.get("ipcNumber", ""),
+            "is_sleeptech": is_sleep,
+            "is_recent_3y": is_recent,
+            "link": link,
         }
-        for p in (sleep_items or items)[:6]
-    ]
+        if is_sleep:
+            sleep_items.append(rec)
+            if is_recent:
+                recent_sleep += 1
+        else:
+            other_items.append(rec)
+
+    # 슬립테크 관련 특허 우선 + 최신 출원일 순으로 최대 20건 건별 저장
+    sleep_items.sort(key=lambda r: r["application_date"], reverse=True)
+    other_items.sort(key=lambda r: r["application_date"], reverse=True)
+    records = (sleep_items + other_items)[:20]
+    highlights = records[:6]
 
     return {
         "success": True,
@@ -252,4 +275,5 @@ def verify_company_patents_via_kipris(company_name: str) -> dict[str, Any]:
         "sleeptech_patents": len(sleep_items),
         "recent_3y_sleeptech_patents": recent_sleep,
         "highlights": highlights,
+        "records": records,
     }

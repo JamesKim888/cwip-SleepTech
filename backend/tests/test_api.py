@@ -354,3 +354,36 @@ def test_full_sleeptech_workflow():
         assert cat_closed == "CLOSED"
         assert dummy_c.activity_status == "INACTIVE"
         assert "2025-06-30" in dummy_c.exclusion_reason
+
+        # 13. OpenDART 공시 반영 + patent_records / rnd_records 필드 직렬화 검증
+        assert "opendart_configured" in qsum.json()
+        assert "patent_records" in first_c and isinstance(first_c["patent_records"], list)
+        assert "rnd_records" in first_c and isinstance(first_c["rnd_records"], list)
+
+        from app.services.opendart_service import apply_opendart_to_company
+
+        dart_dummy = CompanyModel(name="세라젬", discovery_sources=[])
+        apply_opendart_to_company(
+            dart_dummy,
+            {
+                "found": True,
+                "corp_code": "00123456",
+                "corp_name": "주식회사 세라젬",
+                "corp_cls": "외감·기타법인",
+                "ceo_nm": "이경수",
+                "bizr_no": "139-81-37459",
+                "adres": "충청남도 천안시 서북구 성거읍",
+                "hm_url": "https://www.ceragem.co.kr",
+                "phn_no": "1577-5570",
+                "est_dt": "19980820",
+                "revenue_krw_million": 584000,
+                "revenue_year": "2025",
+                "dart_url": "https://dart.fss.or.kr/dsab007/main.do",
+            },
+        )
+        assert dart_dummy.ceo_name == "이경수"
+        assert dart_dummy.business_reg_no == "139-81-37459"
+        assert dart_dummy.region_sido == "충남"
+        assert dart_dummy.founded_year == 1998
+        assert dart_dummy.revenue_krw_million == 584000
+        assert any(s.get("channel") == "공시(DART)" for s in dart_dummy.discovery_sources)

@@ -23,6 +23,27 @@ export interface DiscoverySourceRecord {
   note?: string;
 }
 
+export interface PatentRecord {
+  application_number: string;
+  application_date: string;
+  title: string;
+  status: string;
+  ipc: string;
+  is_sleeptech: boolean;
+  is_recent_3y: boolean;
+  link: string;
+}
+
+export interface RndRecord {
+  project_no: string;
+  year: string;
+  ministry: string;
+  title: string;
+  is_sleeptech: boolean;
+  is_recent_3y: boolean;
+  link: string;
+}
+
 export interface CompanyProduct {
   id: number;
   company_id: number;
@@ -108,7 +129,9 @@ export interface Company {
   business_stage: string;
   patent_count: number;
   patent_highlights: string;
+  patent_records?: PatentRecord[];
   rnd_track_record: string;
+  rnd_records?: RndRecord[];
   certifications: string;
   domestic_revenue_note: string;
   has_global_exp: boolean;
@@ -246,6 +269,7 @@ export const CHANNEL_BADGE_STYLES: Record<string, string> = {
   '박람회': 'bg-sky-50 text-sky-700 border-sky-200',
   'KIPRIS 특허': 'bg-emerald-50 text-emerald-700 border-emerald-200',
   'NTIS R&D': 'bg-purple-50 text-purple-700 border-purple-200',
+  '공시(DART)': 'bg-teal-50 text-teal-700 border-teal-200',
   '보도/문헌': 'bg-amber-50 text-amber-700 border-amber-200',
   '홈페이지': 'bg-slate-100 text-slate-700 border-slate-200',
   '기타': 'bg-zinc-100 text-zinc-700 border-zinc-200',

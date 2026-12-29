@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from sqlalchemy import inspect, text
 from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, engine
 from app.routers import admin, analytics, auth, companies, discovery, exports, surveys
@@ -13,9 +14,23 @@ from app.seed import seed_initial_data
 settings = get_settings()
 
 
+def _ensure_company_json_columns() -> None:
+    """기존 운영 SQLite/Postgres DB에 신규 JSON 컬럼(patent_records, rnd_records)이 없으면 자동 추가."""
+    insp = inspect(engine)
+    if "companies" not in insp.get_table_names():
+        return
+    existing_cols = {c["name"] for c in insp.get_columns("companies")}
+    with engine.begin() as conn:
+        if "patent_records" not in existing_cols:
+            conn.execute(text("ALTER TABLE companies ADD COLUMN patent_records JSON DEFAULT '[]'"))
+        if "rnd_records" not in existing_cols:
+            conn.execute(text("ALTER TABLE companies ADD COLUMN rnd_records JSON DEFAULT '[]'"))
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
+    _ensure_company_json_columns()
     db = SessionLocal()
     try:
         seed_initial_data(db)

@@ -153,6 +153,7 @@ def _call_ntis_public_project(
         ministry = _find_text(node, ("OrderAgency/Name", "OrderAgencyName", "MinistryName", "mngInstNm"))
         summary = _find_text(node, ("Goal", "Abstract", "Summary", "Effect", "researchSumm"))
         keywords = _find_text(node, ("Keyword/Korean", "KoreanKeyword", "Keyword"))
+        detail_url = _find_text(node, ("ProjectURL", "DetailURL", "Url", "URL"))
         items.append(
             {
                 "org": org,
@@ -162,6 +163,7 @@ def _call_ntis_public_project(
                 "ministry": ministry,
                 "summary": summary,
                 "keywords": keywords,
+                "url": detail_url,
             }
         )
 
@@ -241,31 +243,49 @@ def verify_company_rnd_via_ntis(company_name: str) -> dict[str, Any]:
 
     # 해당 기업명과 일치하는 과제 우선 필터
     matched = [p for p in items if clean_name.lower() in p["org"].lower()] or items
-    sleep_projects = []
+    sleep_records: list[dict[str, Any]] = []
+    other_records: list[dict[str, Any]] = []
     recent_sleep = 0
     for p in matched:
         haystack = f"{p['title']} {p['summary']} {p['keywords']}".lower()
-        if any(term in haystack for term in SLEEP_FILTER_TERMS):
-            sleep_projects.append(p)
-            if _is_recent_3y(p["year"]):
-                recent_sleep += 1
+        is_sleep = any(term in haystack for term in SLEEP_FILTER_TERMS)
+        is_recent = _is_recent_3y(p["year"])
+        pno = (p.get("project_no") or "").strip()
+        raw_url = (p.get("url") or "").strip()
+        if raw_url.startswith("http"):
+            link = raw_url
+        else:
+            search_q = pno or p["title"] or clean_name
+            link = f"https://www.ntis.go.kr/ThSearchTotalList.do?searchWord={urllib.parse.quote(search_q)}"
 
-    highlights = [
-        {
-            "project_no": p["project_no"],
-            "year": p["year"],
+        rec = {
+            "project_no": pno,
+            "year": (p["year"][:4] if p["year"] else ""),
             "ministry": p["ministry"],
             "title": p["title"],
+            "is_sleeptech": is_sleep,
+            "is_recent_3y": is_recent,
+            "link": link,
         }
-        for p in (sleep_projects or matched)[:5]
-    ]
+        if is_sleep:
+            sleep_records.append(rec)
+            if is_recent:
+                recent_sleep += 1
+        else:
+            other_records.append(rec)
+
+    sleep_records.sort(key=lambda r: r["year"] or "0000", reverse=True)
+    other_records.sort(key=lambda r: r["year"] or "0000", reverse=True)
+    records = (sleep_records + other_records)[:20]
+    highlights = records[:5]
 
     return {
         "success": True,
         "error": None,
         "query_org": clean_name,
         "total_projects": len(matched) if matched else total_count,
-        "sleeptech_projects": len(sleep_projects),
+        "sleeptech_projects": len(sleep_records),
         "recent_3y_sleeptech_projects": recent_sleep,
         "highlights": highlights,
+        "records": records,
     }

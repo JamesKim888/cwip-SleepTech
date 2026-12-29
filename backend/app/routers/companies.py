@@ -22,7 +22,7 @@ from app.schemas.schemas import (
     ProductOut,
     SurveyResponseOut,
 )
-from app.services.discovery_service import analyze_with_llm_if_configured
+from app.services.discovery_service import analyze_with_llm_if_configured, fetch_homepage_snippet
 from app.services.enrichment_service import (
     get_enrichment_job,
     get_latest_enrichment_job,
@@ -37,6 +37,7 @@ from app.services.nts_service import (
     check_business_status_batch,
     normalize_brn_digits,
 )
+from app.services.opendart_service import apply_opendart_to_company, fetch_opendart_company_info
 from app.services.scoring_service import compute_global_fit_score
 
 settings = get_settings()
@@ -169,6 +170,9 @@ def get_companies_quality_summary(
         "needs_review": sum(1 for c in all_c if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")),
         "inactive": sum(1 for c in all_c if c.activity_status in ("INACTIVE", "NON_SLEEPTECH")),
         "nts_configured": bool(settings.nts_businessman_api_key),
+        "opendart_configured": bool(settings.effective_opendart_key),
+        "kipris_configured": bool(settings.kipris_api_key),
+        "ntis_configured": bool(settings.ntis_api_key),
     }
 
 
@@ -179,10 +183,11 @@ def run_companies_batch_enrich(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
 ):
-    """최종 기업 DB 일괄 최신화 작업 시작 (국세청 휴·폐업 / 홈페이지 / KIPRIS / NTIS / AI)."""
+    """최종 기업 DB 일괄 최신화 작업 시작 (국세청 휴·폐업 / OpenDART / 홈페이지 / KIPRIS 건별 / NTIS 건별 / AI)."""
     scope = str(payload.get("scope", "ALL"))
     company_ids = payload.get("company_ids") or []
     run_nts = bool(payload.get("run_nts_status", True))
+    run_opendart = bool(payload.get("run_opendart", False))
     run_hp = bool(payload.get("run_homepage", False))
     run_kipris = bool(payload.get("run_kipris", False))
     run_ntis = bool(payload.get("run_ntis", False))
@@ -190,11 +195,14 @@ def run_companies_batch_enrich(
 
     if run_nts and not settings.nts_businessman_api_key:
         raise HTTPException(status_code=400, detail="국세청 API 키(NTS_BUSINESSMAN_API_KEY)가 설정되지 않았습니다.")
+    if run_opendart and not settings.effective_opendart_key:
+        raise HTTPException(status_code=400, detail="OpenDART API 키(OPENDART_API_KEY)가 설정되지 않았습니다.")
 
     job = start_batch_enrichment(
         scope=scope,
         company_ids=company_ids,
         run_nts_status=run_nts,
+        run_opendart=run_opendart,
         run_homepage=run_hp,
         run_kipris=run_kipris,
         run_ntis=run_ntis,
@@ -207,7 +215,7 @@ def run_companies_batch_enrich(
         "BATCH_ENRICH",
         "Company",
         job["job_id"],
-        f"범위={scope}, 국세청={run_nts}, 홈페이지={run_hp}, KIPRIS={run_kipris}, NTIS={run_ntis}, AI={run_ai}",
+        f"범위={scope}, 국세청={run_nts}, OpenDART={run_opendart}, 홈페이지={run_hp}, KIPRIS={run_kipris}, NTIS={run_ntis}, AI={run_ai}",
         request,
     )
     return job
@@ -500,16 +508,27 @@ def ai_reanalyze_company(
     if not company:
         raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
 
+    hp_snippet = ""
+    if company.website:
+        _, fetched = fetch_homepage_snippet(company.website)
+        if fetched and not fetched.startswith("홈페이지 접속 확인 실패"):
+            hp_snippet = fetched
+            chk = dict(company.evidence_checklist or {})
+            chk["homepage_product"] = True
+            company.evidence_checklist = chk
+
     raw_text = " ".join(
         filter(
             None,
             [
+                company.business_features,
                 company.core_tech,
                 company.main_products,
                 company.patent_highlights,
                 company.certifications,
                 company.related_industries,
                 company.activity_evidence_note,
+                hp_snippet,
             ],
         )
     )
@@ -563,9 +582,22 @@ def kipris_verify_company(
 
     if result["total_patents"] > 0:
         company.patent_count = max(company.patent_count or 0, result["total_patents"])
-    if result["highlights"]:
+    records = result.get("records") or []
+    if records:
+        company.patent_records = records
         company.patent_highlights = " / ".join(
-            f"{h['title']}({h['application_date'][:4]})" for h in result["highlights"][:3]
+            f"{r['title']}({r['application_date'][:4]})" for r in records[:3]
+        )
+        company.discovery_sources = merge_discovery_sources(
+            company.discovery_sources or [],
+            [
+                {
+                    "channel": "KIPRIS 특허",
+                    "label": f"KIPRIS 특허 {result['total_patents']}건 (슬립테크 {result['sleeptech_patents']}건)",
+                    "url": records[0].get("link", "https://plus.kipris.or.kr/"),
+                    "note": f"최근3년 슬립테크 {result['recent_3y_sleeptech_patents']}건",
+                }
+            ],
         )
 
     chk = dict(company.evidence_checklist or {})
@@ -619,11 +651,24 @@ def ntis_verify_company(
     if not result["success"]:
         raise HTTPException(status_code=502, detail=result["error"] or "NTIS API 조회 실패")
 
-    if result["highlights"]:
+    records = result.get("records") or []
+    if records:
+        company.rnd_records = records
         rnd_str = " / ".join(
-            f"[{h['year'][:4] if h['year'] else '-'}] {h['title']}" for h in result["highlights"][:3]
+            f"[{r['year'] or '-'}] {r['title']}" for r in records[:3]
         )
         company.rnd_track_record = rnd_str
+        company.discovery_sources = merge_discovery_sources(
+            company.discovery_sources or [],
+            [
+                {
+                    "channel": "NTIS R&D",
+                    "label": f"NTIS 국가R&D {result['total_projects']}건 (슬립테크 {result['sleeptech_projects']}건)",
+                    "url": records[0].get("link", "https://www.ntis.go.kr/"),
+                    "note": f"최근3년 슬립테크 {result['recent_3y_sleeptech_projects']}건",
+                }
+            ],
+        )
 
     chk = dict(company.evidence_checklist or {})
     if result["recent_3y_sleeptech_projects"] > 0:
@@ -702,6 +747,51 @@ def verify_company_nts_status(
     )
     return {
         "nts_status": item,
+        "company": _serialize_company(company),
+    }
+
+
+@router.post("/{company_id}/opendart-verify")
+def verify_company_opendart(
+    company_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """금융감독원 OpenDART API로 단건 기업의 공시 개황(대표자·사업자번호·주소·홈페이지·매출액)을 최신화."""
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    info = fetch_opendart_company_info(company.name)
+    if not info.get("success"):
+        raise HTTPException(status_code=502, detail=info.get("error") or "OpenDART API 조회 실패")
+
+    if info.get("found"):
+        apply_opendart_to_company(company, info)
+        db.commit()
+        db.refresh(company)
+        record_audit(
+            db,
+            current_user,
+            "OPENDART_VERIFY",
+            "Company",
+            str(company.id),
+            f"{company.name} ({info.get('corp_cls', '')}) 대표={info.get('ceo_nm', '-')}",
+            request,
+        )
+    return {
+        "opendart": info,
         "company": _serialize_company(company),
     }
 

@@ -3,13 +3,17 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  Award,
   Building2,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Copy,
   ExternalLink,
+  FlaskConical,
   Globe,
+  Landmark,
+  Loader2,
   Mail,
   MapPin,
   Phone,
@@ -41,6 +45,7 @@ export default function CompanyDetailPage() {
   const { id } = useParams();
   const [company, setCompany] = useState<Company | null>(null);
   const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -142,6 +147,7 @@ export default function CompanyDetailPage() {
   };
 
   const handleNtsStatusVerify = async () => {
+    setBusyAction('nts');
     try {
       const res = await api.post(`/api/companies/${id}/nts-status`);
       syncState(res.data.company);
@@ -151,39 +157,75 @@ export default function CompanyDetailPage() {
       );
     } catch (err: any) {
       setNotice(err.response?.data?.detail || '국세청 상태조회 중 오류가 발생했습니다.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleOpendartVerify = async () => {
+    setBusyAction('opendart');
+    try {
+      const res = await api.post(`/api/companies/${id}/opendart-verify`);
+      syncState(res.data.company);
+      const d = res.data.opendart;
+      if (d.found) {
+        const revTxt = d.revenue_krw_million ? ` · 매출 ${Number(d.revenue_krw_million).toLocaleString()}백만원(${d.revenue_year}년)` : '';
+        setNotice(
+          `[OpenDART 공시 반영 완료] ${d.corp_name} (${d.corp_cls || '공시'}) · 대표 ${d.ceo_nm || '-'} · 사업자번호 ${d.bizr_no || '-'}${revTxt}`
+        );
+      } else {
+        setNotice(`[OpenDART 조회 완료] '${company?.name}' 공시 대상 법인이 확인되지 않았습니다 (비상장·비외감 기업).`);
+      }
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || 'OpenDART 공시 조회 중 오류가 발생했습니다.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleKiprisVerify = async () => {
+    setBusyAction('kipris');
     try {
       const res = await api.post(`/api/companies/${id}/kipris-verify`);
       syncState(res.data.company);
       const k = res.data.kipris;
       setNotice(
-        `[KIPRIS 실시간 조회 완료] '${k.query_applicant}' 전체 특허 ${k.total_patents}건 · 슬립테크 ${k.sleeptech_patents}건 (최근3년 ${k.recent_3y_sleeptech_patents}건)`
+        `[KIPRIS 실시간 조회 완료] '${k.query_applicant}' 전체 특허 ${k.total_patents}건 · 슬립테크 ${k.sleeptech_patents}건 (최근3년 ${k.recent_3y_sleeptech_patents}건) — 목록 ${(k.records || []).length}건 저장`
       );
     } catch (err: any) {
       setNotice(err.response?.data?.detail || 'KIPRIS 조회 중 오류가 발생했습니다.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleNtisVerify = async () => {
+    setBusyAction('ntis');
     try {
       const res = await api.post(`/api/companies/${id}/ntis-verify`);
       syncState(res.data.company);
       const n = res.data.ntis;
       setNotice(
-        `[NTIS 실시간 조회 완료] '${n.query_org}' 전체 R&D ${n.total_projects}건 · 슬립테크 ${n.sleeptech_projects}건 (최근3년 ${n.recent_3y_sleeptech_projects}건)`
+        `[NTIS 실시간 조회 완료] '${n.query_org}' 전체 R&D ${n.total_projects}건 · 슬립테크 ${n.sleeptech_projects}건 (최근3년 ${n.recent_3y_sleeptech_projects}건) — 과제 ${(n.records || []).length}건 저장`
       );
     } catch (err: any) {
       setNotice(err.response?.data?.detail || 'NTIS 조회 중 오류가 발생했습니다.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleAiReanalyze = async () => {
-    const res = await api.post(`/api/companies/${id}/ai-analyze`);
-    syncState(res.data);
-    setNotice('AI 자동 요약 및 슬립테크 적합도 재분석이 완료되었습니다.');
+    setBusyAction('ai');
+    try {
+      const res = await api.post(`/api/companies/${id}/ai-analyze`);
+      syncState(res.data);
+      setNotice('홈페이지 실시간 접속 확인 및 AI 자동 요약·슬립테크 적합도 재분석이 완료되었습니다.');
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || 'AI 재분석 중 오류가 발생했습니다.');
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleAddNote = async (e: React.FormEvent) => {
@@ -256,6 +298,10 @@ export default function CompanyDetailPage() {
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 pt-1">
               <span className="inline-flex items-center gap-1"><Building2 className="w-3.5 h-3.5 text-slate-400" /> 사업자번호: <strong>{company.business_reg_no || '미확인'}</strong></span>
               <span>대표자: <strong>{company.ceo_name || '미확인'}</strong></span>
+              {company.founded_year && <span>설립: <strong>{company.founded_year}년</strong></span>}
+              {company.revenue_krw_million != null && company.revenue_krw_million > 0 && (
+                <span>매출액: <strong>{Number(company.revenue_krw_million).toLocaleString()}백만원</strong></span>
+              )}
               <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-slate-400" /> {company.address || `${company.region_sido} ${company.region_sigungu}`}</span>
               {company.company_phone && <span className="inline-flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-slate-400" /> {company.company_phone}</span>}
               {company.company_email && <span className="inline-flex items-center gap-1"><Mail className="w-3.5 h-3.5 text-slate-400" /> {company.company_email}</span>}
@@ -374,6 +420,188 @@ export default function CompanyDetailPage() {
               </div>
             </div>
           </form>
+
+          {/* 1-B) KIPRIS 특허 보유 실적 (건별 목록 및 원문 링크) */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+              <div className="flex items-center gap-2">
+                <Award className="w-4 h-4 text-emerald-600" />
+                <h2 className="text-base font-bold text-slate-900">
+                  KIPRIS 특허 보유 실적 ({company.patent_count}건
+                  {(company.patent_records || []).length > 0 ? ` · 목록 ${(company.patent_records || []).length}건` : ''})
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={handleKiprisVerify}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+              >
+                {busyAction === 'kipris' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                KIPRIS 특허 실시간 조회·갱신
+              </button>
+            </div>
+
+            {(company.patent_records || []).length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead className="bg-slate-50 text-slate-600 border-b">
+                    <tr>
+                      <th className="px-2.5 py-2 whitespace-nowrap">출원일</th>
+                      <th className="px-2.5 py-2">발명의 명칭 (원문 링크)</th>
+                      <th className="px-2.5 py-2 whitespace-nowrap">출원번호</th>
+                      <th className="px-2.5 py-2 whitespace-nowrap">상태</th>
+                      <th className="px-2.5 py-2 whitespace-nowrap">구분</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(company.patent_records || []).map((p, idx) => (
+                      <tr key={`${p.application_number}-${idx}`} className="hover:bg-emerald-50/30">
+                        <td className="px-2.5 py-2 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                          {p.application_date || '-'}
+                        </td>
+                        <td className="px-2.5 py-2 font-medium text-slate-900">
+                          {p.link ? (
+                            <a
+                              href={p.link}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-blue-700 hover:underline"
+                            >
+                              <span>{p.title || '(명칭 없음)'}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            p.title || '(명칭 없음)'
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                          {p.application_number || '-'}
+                        </td>
+                        <td className="px-2.5 py-2 whitespace-nowrap">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                            {p.status || '-'}
+                          </span>
+                        </td>
+                        <td className="px-2.5 py-2 whitespace-nowrap">
+                          <div className="flex items-center gap-1">
+                            {p.is_sleeptech && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                슬립테크
+                              </span>
+                            )}
+                            {p.is_recent_3y && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-semibold">
+                                최근3년
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-4 rounded-lg bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  저장된 건별 특허 목록이 없습니다. 상단 <strong>KIPRIS 특허 실시간 조회·갱신</strong> 또는 기업 리스트의 <strong>DB 일괄 최신화</strong>를 실행하면 특허 건별 내역과 원문 링크가 자동 저장됩니다.
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* 1-C) NTIS 국가R&D 수행 실적 (건별 목록 및 과제 링크) */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+              <div className="flex items-center gap-2">
+                <FlaskConical className="w-4 h-4 text-purple-600" />
+                <h2 className="text-base font-bold text-slate-900">
+                  NTIS 국가R&D 수행 실적 ({(company.rnd_records || []).length}건)
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={handleNtisVerify}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+              >
+                {busyAction === 'ntis' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                NTIS 국가R&D 실시간 조회·갱신
+              </button>
+            </div>
+
+            {(company.rnd_records || []).length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead className="bg-slate-50 text-slate-600 border-b">
+                    <tr>
+                      <th className="px-2.5 py-2 whitespace-nowrap">연도</th>
+                      <th className="px-2.5 py-2">국가R&D 과제명 (원문 링크)</th>
+                      <th className="px-2.5 py-2 whitespace-nowrap">과제번호</th>
+                      <th className="px-2.5 py-2 whitespace-nowrap">부처명</th>
+                      <th className="px-2.5 py-2 whitespace-nowrap">구분</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(company.rnd_records || []).map((r, idx) => (
+                      <tr key={`${r.project_no}-${idx}`} className="hover:bg-purple-50/30">
+                        <td className="px-2.5 py-2 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                          {r.year || '-'}
+                        </td>
+                        <td className="px-2.5 py-2 font-medium text-slate-900">
+                          {r.link ? (
+                            <a
+                              href={r.link}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-purple-700 hover:underline"
+                            >
+                              <span>{r.title || '(과제명 없음)'}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            r.title || '(과제명 없음)'
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                          {r.project_no || '-'}
+                        </td>
+                        <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">
+                          {r.ministry || '-'}
+                        </td>
+                        <td className="px-2.5 py-2 whitespace-nowrap">
+                          <div className="flex items-center gap-1">
+                            {r.is_sleeptech && (
+                              <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">
+                                슬립테크
+                              </span>
+                            )}
+                            {r.is_recent_3y && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-semibold">
+                                최근3년
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-4 rounded-lg bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-500 space-y-1">
+                <div>
+                  저장된 건별 국가R&D 과제 목록이 없습니다. 상단 <strong>NTIS 국가R&D 실시간 조회·갱신</strong> 또는 기업 리스트의 <strong>DB 일괄 최신화</strong>를 실행하면 과제 건별 내역과 NTIS 링크가 자동 저장됩니다.
+                </div>
+                {company.rnd_track_record && (
+                  <div className="text-slate-600 pt-1">
+                    <strong>기존 요약:</strong> {company.rnd_track_record}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* 2) 발굴처별 기록 (Discovery Sources) */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
@@ -525,48 +753,67 @@ export default function CompanyDetailPage() {
             </Link>
           </div>
 
-          {/* AI 요약 & KIPRIS 실시간 특허 검증 */}
+          {/* AI 요약 & 외부 공공 API 실시간 검증 */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-blue-800 flex items-center gap-1">
-                <Sparkles className="w-4 h-4" /> AI 요약 · KIPRIS 실시간 검증
+                <Sparkles className="w-4 h-4" /> AI 요약 · 실시간 공공 API 검증
               </span>
             </div>
             <p className="text-xs text-slate-700 leading-relaxed bg-blue-50/50 p-3 rounded-lg border border-blue-100">
               {company.ai_summary || 'AI 요약이 없습니다.'}
             </p>
-            <div className="text-xs text-slate-600">
-              특허 실적: <strong>{company.patent_count}건</strong>
-              {company.patent_highlights && <div className="text-[11px] text-slate-500 mt-1">{company.patent_highlights}</div>}
+            <div className="text-xs text-slate-600 space-y-1">
+              <div>
+                특허 실적: <strong>{company.patent_count}건</strong> · 국가R&D: <strong>{(company.rnd_records || []).length}건</strong>
+              </div>
+              {company.patent_highlights && <div className="text-[11px] text-slate-500">{company.patent_highlights}</div>}
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={handleNtsStatusVerify}
-                className="py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold whitespace-nowrap"
+                disabled={busyAction !== null}
+                onClick={handleOpendartVerify}
+                className="col-span-2 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
               >
+                {busyAction === 'opendart' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Landmark className="w-3.5 h-3.5" />}
+                OpenDART 공시 조회 (대표·사업자번호·주소·매출)
+              </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={handleNtsStatusVerify}
+                className="inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
+              >
+                {busyAction === 'nts' && <Loader2 className="w-3 h-3 animate-spin" />}
                 국세청 휴·폐업 조회
               </button>
               <button
                 type="button"
-                onClick={handleKiprisVerify}
-                className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap"
+                disabled={busyAction !== null}
+                onClick={handleAiReanalyze}
+                className="inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
               >
+                {busyAction === 'ai' && <Loader2 className="w-3 h-3 animate-spin" />}
+                홈페이지·AI 재분석
+              </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={handleKiprisVerify}
+                className="inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
+              >
+                {busyAction === 'kipris' && <Loader2 className="w-3 h-3 animate-spin" />}
                 KIPRIS 특허 조회
               </button>
               <button
                 type="button"
+                disabled={busyAction !== null}
                 onClick={handleNtisVerify}
-                className="py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
               >
+                {busyAction === 'ntis' && <Loader2 className="w-3 h-3 animate-spin" />}
                 NTIS R&D 조회
-              </button>
-              <button
-                type="button"
-                onClick={handleAiReanalyze}
-                className="py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold whitespace-nowrap"
-              >
-                AI 재분석
               </button>
             </div>
           </div>

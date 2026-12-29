@@ -132,7 +132,9 @@ class CompanyBase(BaseModel):
     business_stage: str = "COMMERCIAL"
     patent_count: int = 0
     patent_highlights: str = ""
+    patent_records: list[dict[str, Any]] = Field(default_factory=list)
     rnd_track_record: str = ""
+    rnd_records: list[dict[str, Any]] = Field(default_factory=list)
     certifications: str = ""
     domestic_revenue_note: str = ""
     has_global_exp: bool = False
@@ -188,7 +190,9 @@ class CompanyUpdate(BaseModel):
     business_stage: str | None = None
     patent_count: int | None = None
     patent_highlights: str | None = None
+    patent_records: list[dict[str, Any]] | None = None
     rnd_track_record: str | None = None
+    rnd_records: list[dict[str, Any]] | None = None
     certifications: str | None = None
     domestic_revenue_note: str | None = None
     has_global_exp: bool | None = None

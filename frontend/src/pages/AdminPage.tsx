@@ -253,6 +253,7 @@ export default function AdminPage() {
             <div className="grid grid-cols-2 gap-2 text-xs">
               {[
                 ['국세청 휴·폐업 API', config.integrations.nts_businessman_configured, '미설정'],
+                ['금융감독원 OpenDART API', config.integrations.opendart_configured, '미설정'],
                 ['특허청 KIPRIS API', config.integrations.kipris_configured, '미설정'],
                 ['국가R&D NTIS API', config.integrations.ntis_configured, '미설정'],
                 ['전용 KMS 암호화키', config.integrations.kms_explicit_configured, '기본 파생키'],

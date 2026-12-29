@@ -1,4 +1,4 @@
-"""최종 기업 DB 일괄 최신화 (국세청 휴·폐업 + 홈페이지 생존확인 + KIPRIS 특허 + NTIS R&D + AI 재분석) 백그라운드 파이프라인."""
+"""최종 기업 DB 일괄 최신화 (국세청 휴·폐업 + OpenDART 공시 + 홈페이지 생존확인 + KIPRIS 특허 건별저장 + NTIS R&D 건별저장 + AI 재분석) 백그라운드 파이프라인."""
 
 from __future__ import annotations
 
@@ -11,12 +11,14 @@ from app.core.database import SessionLocal
 from app.models.entities import Company
 from app.services.discovery_service import analyze_with_llm_if_configured, fetch_homepage_snippet
 from app.services.kipris_service import verify_company_patents_via_kipris
+from app.services.master_import_service import merge_discovery_sources
 from app.services.ntis_service import verify_company_rnd_via_ntis
 from app.services.nts_service import (
     apply_nts_status_to_company,
     check_business_status_batch,
     normalize_brn_digits,
 )
+from app.services.opendart_service import apply_opendart_to_company, fetch_opendart_company_info
 from app.services.scoring_service import compute_global_fit_score
 
 _jobs_lock = threading.Lock()
@@ -48,6 +50,7 @@ def start_batch_enrichment(
     scope: str = "ALL",
     company_ids: list[int] | None = None,
     run_nts_status: bool = True,
+    run_opendart: bool = False,
     run_homepage: bool = False,
     run_kipris: bool = False,
     run_ntis: bool = False,
@@ -63,6 +66,7 @@ def start_batch_enrichment(
         "scope": scope,
         "options": {
             "run_nts_status": run_nts_status,
+            "run_opendart": run_opendart,
             "run_homepage": run_homepage,
             "run_kipris": run_kipris,
             "run_ntis": run_ntis,
@@ -81,13 +85,17 @@ def start_batch_enrichment(
             "nts_closed": 0,
             "nts_unregistered": 0,
             "nts_skipped_no_brn": 0,
+            "opendart_matched": 0,
+            "opendart_not_listed": 0,
             "homepage_ok": 0,
             "homepage_fail": 0,
             "kipris_updated": 0,
+            "kipris_patents_saved": 0,
             "ntis_updated": 0,
+            "ntis_projects_saved": 0,
             "ai_updated": 0,
         },
-        "flagged": [],  # 폐업·휴업·미등록·홈페이지 접속실패 기업 목록
+        "flagged": [],
         "error": None,
     }
 
@@ -107,23 +115,39 @@ def start_batch_enrichment(
 
             stats = dict(job_state["stats"])
             flagged: list[dict[str, Any]] = []
-            _update_job(job_id, total=len(companies), current_company="국세청 일괄 조회 준비 중...")
+            _update_job(job_id, total=len(companies), current_company="배치 준비 중...")
 
-            # 1) 국세청 사업자등록 상태 일괄 조회 (100개씩 초고속 청크 조회)
+            # 0) OpenDART가 먼저 실행되어 누락된 사업자등록번호를 채울 수 있으므로, 국세청 조회 전/후 순서를 고려
+            # (먼저 OpenDART 미실행 시 국세청 100건 청크 조회를 즉시 수행)
             nts_map: dict[str, dict[str, Any]] = {}
             nts_err: str | None = None
-            if run_nts_status and companies:
+            if run_nts_status and not run_opendart and companies:
+                _update_job(job_id, current_company="국세청 사업자 상태 일괄 조회 중...")
                 brns = [c.business_reg_no for c in companies if c.business_reg_no]
                 nts_map, nts_err = check_business_status_batch(brns)
                 if nts_err:
                     _update_job(job_id, error=nts_err)
 
+            today = datetime.now().strftime("%Y-%m-%d")
+
             for idx, comp in enumerate(companies, start=1):
                 _update_job(job_id, current_company=comp.name, processed=idx - 1)
                 dirty = False
 
-                # (A) 국세청 상태 반영
-                if run_nts_status and not nts_err:
+                # (A) 금융감독원 OpenDART 공시 조회 (대표자·사업자번호·주소·홈페이지·전화·매출액)
+                if run_opendart:
+                    dres = fetch_opendart_company_info(comp.name)
+                    if dres.get("success") and dres.get("found"):
+                        apply_opendart_to_company(comp, dres)
+                        stats["opendart_matched"] += 1
+                        dirty = True
+                    elif dres.get("success"):
+                        stats["opendart_not_listed"] += 1
+                    elif dres.get("error") and not job_state.get("error"):
+                        _update_job(job_id, error=dres["error"])
+
+                # (B) 국세청 상태 반영 (OpenDART 미실행 시 사전 조회 맵 사용)
+                if run_nts_status and not run_opendart and not nts_err:
                     digits = normalize_brn_digits(comp.business_reg_no)
                     if not digits:
                         stats["nts_skipped_no_brn"] += 1
@@ -159,7 +183,7 @@ def start_batch_enrichment(
                                 "issue": "국세청 미등록 사업자번호",
                             })
 
-                # (B) 홈페이지 생존 확인
+                # (C) 홈페이지 실시간 접속(HTTP) 확인 및 텍스트 수집
                 hp_snippet = ""
                 if run_homepage and comp.website:
                     _, snippet = fetch_homepage_snippet(comp.website)
@@ -169,6 +193,12 @@ def start_batch_enrichment(
                         chk = dict(comp.evidence_checklist or {})
                         chk["homepage_product"] = True
                         comp.evidence_checklist = chk
+                        note_line = f"[홈페이지 접속확인 {today}] 정상 접속 ({comp.website})"
+                        prev_lines = [
+                            ln for ln in (comp.activity_evidence_note or "").splitlines()
+                            if not ln.strip().startswith("[홈페이지 접속확인")
+                        ]
+                        comp.activity_evidence_note = "\n".join([note_line, *prev_lines]).strip()
                         dirty = True
                     else:
                         stats["homepage_fail"] += 1
@@ -179,15 +209,29 @@ def start_batch_enrichment(
                             "issue": f"홈페이지 접속 불가 ({comp.website})",
                         })
 
-                # (C) KIPRIS 특허 최신화
+                # (D) KIPRIS Plus 실시간 특허 건별 저장 + 링크 추가
                 if run_kipris:
                     kres = verify_company_patents_via_kipris(comp.name)
                     if kres.get("success"):
+                        recs = kres.get("records") or []
                         if kres["total_patents"] > 0:
                             comp.patent_count = max(comp.patent_count or 0, kres["total_patents"])
-                        if kres["highlights"]:
+                        if recs:
+                            comp.patent_records = recs
                             comp.patent_highlights = " / ".join(
-                                f"{h['title']}({h['application_date'][:4]})" for h in kres["highlights"][:3]
+                                f"{r['title']}({r['application_date'][:4]})" for r in recs[:3]
+                            )
+                            stats["kipris_patents_saved"] += len(recs)
+                            comp.discovery_sources = merge_discovery_sources(
+                                comp.discovery_sources or [],
+                                [
+                                    {
+                                        "channel": "KIPRIS 특허",
+                                        "label": f"KIPRIS 특허 {kres['total_patents']}건 (슬립테크 {kres['sleeptech_patents']}건)",
+                                        "url": recs[0].get("link", "https://plus.kipris.or.kr/"),
+                                        "note": f"최근3년 슬립테크 {kres['recent_3y_sleeptech_patents']}건",
+                                    }
+                                ],
                             )
                         if kres["recent_3y_sleeptech_patents"] > 0:
                             chk = dict(comp.evidence_checklist or {})
@@ -196,13 +240,27 @@ def start_batch_enrichment(
                         stats["kipris_updated"] += 1
                         dirty = True
 
-                # (D) NTIS 국가R&D 최신화
+                # (E) NTIS OpenAPI 국가R&D 건별 저장 + 링크 추가
                 if run_ntis:
                     nres = verify_company_rnd_via_ntis(comp.name)
                     if nres.get("success"):
-                        if nres["highlights"]:
+                        recs = nres.get("records") or []
+                        if recs:
+                            comp.rnd_records = recs
                             comp.rnd_track_record = " / ".join(
-                                f"[{h['year'][:4] if h['year'] else '-'}] {h['title']}" for h in nres["highlights"][:3]
+                                f"[{r['year'] or '-'}] {r['title']}" for r in recs[:3]
+                            )
+                            stats["ntis_projects_saved"] += len(recs)
+                            comp.discovery_sources = merge_discovery_sources(
+                                comp.discovery_sources or [],
+                                [
+                                    {
+                                        "channel": "NTIS R&D",
+                                        "label": f"NTIS 국가R&D {nres['total_projects']}건 (슬립테크 {nres['sleeptech_projects']}건)",
+                                        "url": recs[0].get("link", "https://www.ntis.go.kr/"),
+                                        "note": f"최근3년 슬립테크 {nres['recent_3y_sleeptech_projects']}건",
+                                    }
+                                ],
                             )
                         if nres["recent_3y_sleeptech_projects"] > 0:
                             chk = dict(comp.evidence_checklist or {})
@@ -211,7 +269,7 @@ def start_batch_enrichment(
                         stats["ntis_updated"] += 1
                         dirty = True
 
-                # (E) AI 종합 재평가 (VERIFIED 확정 기업의 활동상태는 보호)
+                # (F) AI 종합 재평가 (홈페이지 실시간 텍스트 + 특허 + R&D 반영, VERIFIED 확정 상태 보호)
                 if run_ai:
                     raw_text = " ".join(
                         filter(
@@ -248,8 +306,52 @@ def start_batch_enrichment(
                     job_id,
                     processed=idx,
                     stats=dict(stats),
-                    flagged=list(flagged[:80]),
+                    flagged=list(flagged[:100]),
                 )
+
+            # OpenDART와 국세청을 동시에 선택한 경우, OpenDART로 보강된 사업자번호까지 포함해 마지막에 일괄 국세청 조회
+            if run_nts_status and run_opendart and companies:
+                _update_job(job_id, current_company="OpenDART 보강분 포함 국세청 휴·폐업 일괄 조회 중...")
+                brns = [c.business_reg_no for c in companies if c.business_reg_no]
+                nts_map, nts_err = check_business_status_batch(brns)
+                if nts_err:
+                    _update_job(job_id, error=nts_err)
+                else:
+                    for comp in companies:
+                        digits = normalize_brn_digits(comp.business_reg_no)
+                        if not digits:
+                            stats["nts_skipped_no_brn"] += 1
+                        elif digits in nts_map:
+                            item = nts_map[digits]
+                            cat = apply_nts_status_to_company(comp, item)
+                            stats["nts_checked"] += 1
+                            if cat == "ACTIVE":
+                                stats["nts_active"] += 1
+                            elif cat == "SUSPENDED":
+                                stats["nts_suspended"] += 1
+                                flagged.append({
+                                    "company_id": comp.id,
+                                    "company_name": comp.name,
+                                    "brn": comp.business_reg_no,
+                                    "issue": f"국세청 휴업자 ({item.get('end_dt') or '-'})",
+                                })
+                            elif cat == "CLOSED":
+                                stats["nts_closed"] += 1
+                                flagged.append({
+                                    "company_id": comp.id,
+                                    "company_name": comp.name,
+                                    "brn": comp.business_reg_no,
+                                    "issue": f"국세청 폐업자 ({item.get('end_dt') or '-'})",
+                                })
+                            else:
+                                stats["nts_unregistered"] += 1
+                                flagged.append({
+                                    "company_id": comp.id,
+                                    "company_name": comp.name,
+                                    "brn": comp.business_reg_no,
+                                    "issue": "국세청 미등록 사업자번호",
+                                })
+                    db.commit()
 
             _update_job(
                 job_id,
@@ -257,7 +359,7 @@ def start_batch_enrichment(
                 current_company="완료",
                 finished_at=datetime.now(timezone.utc).isoformat(),
                 stats=dict(stats),
-                flagged=list(flagged[:80]),
+                flagged=list(flagged[:100]),
             )
         except Exception as exc:
             _update_job(

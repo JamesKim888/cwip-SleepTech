@@ -74,7 +74,9 @@ class Company(Base):
     business_stage = Column(String(40), default="COMMERCIAL", index=True)
     patent_count = Column(Integer, default=0)
     patent_highlights = Column(Text, default="")
+    patent_records = Column(JSON, default=list)  # KIPRIS 건별 특허 목록 [{application_number, application_date, title, status, ipc, is_sleeptech, is_recent_3y, link}]
     rnd_track_record = Column(Text, default="")
+    rnd_records = Column(JSON, default=list)  # NTIS 건별 국가R&D 목록 [{project_no, year, ministry, title, is_sleeptech, is_recent_3y, link}]
     certifications = Column(String(255), default="")  # 식약처, FDA, CE, KC 등
     domestic_revenue_note = Column(Text, default="")
 

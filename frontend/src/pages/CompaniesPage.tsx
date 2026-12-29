@@ -46,6 +46,7 @@ export default function CompaniesPage() {
   const [showEnrich, setShowEnrich] = useState(false);
   const [enrichScope, setEnrichScope] = useState<'ALL' | 'NEEDS_REVIEW'>('ALL');
   const [optNts, setOptNts] = useState(true);
+  const [optOpendart, setOptOpendart] = useState(false);
   const [optHomepage, setOptHomepage] = useState(false);
   const [optKipris, setOptKipris] = useState(false);
   const [optNtis, setOptNtis] = useState(false);
@@ -134,7 +135,7 @@ export default function CompaniesPage() {
   }, [enrichJob?.job_id, enrichJob?.status]);
 
   const handleStartBatchEnrich = async () => {
-    if (!optNts && !optHomepage && !optKipris && !optNtis && !optAi) {
+    if (!optNts && !optOpendart && !optHomepage && !optKipris && !optNtis && !optAi) {
       setNotice('최신화할 항목을 1개 이상 선택해 주세요.');
       return;
     }
@@ -143,6 +144,7 @@ export default function CompaniesPage() {
       const res = await api.post('/api/companies/batch-enrich', {
         scope: enrichScope,
         run_nts_status: optNts,
+        run_opendart: optOpendart,
         run_homepage: optHomepage,
         run_kipris: optKipris,
         run_ntis: optNtis,
@@ -216,7 +218,7 @@ export default function CompaniesPage() {
             <RefreshCw className={`w-4 h-4 ${enrichJob?.status === 'RUNNING' ? 'animate-spin' : ''}`} />
             {enrichJob?.status === 'RUNNING'
               ? `DB 최신화 진행 중 (${enrichJob.processed}/${enrichJob.total})`
-              : 'DB 일괄 최신화 (국세청·특허·R&D)'}
+              : 'DB 일괄 최신화 (OpenDART·국세청·특허·R&D)'}
           </button>
           <button
             onClick={() => downloadFile('/api/companies/excel/template', 'sleeptech_company_template.xlsx')}
@@ -253,7 +255,7 @@ export default function CompaniesPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2 font-bold text-sm text-emerald-900">
               <ShieldCheck className="w-5 h-5 text-emerald-600" />
-              최종 기업 DB 일괄 최신화 (국세청 휴·폐업 · 홈페이지 · KIPRIS 특허 · NTIS R&D · AI 재분석)
+              최종 기업 DB 일괄 최신화 (OpenDART 공시 · 국세청 휴·폐업 · 홈페이지·AI · KIPRIS 특허 · NTIS R&D 건별 저장)
             </div>
             <button onClick={() => setShowEnrich(false)} className="text-slate-400 hover:text-slate-700">
               <X className="w-4 h-4" />
@@ -274,25 +276,39 @@ export default function CompaniesPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 cursor-pointer whitespace-nowrap">
                 <input type="checkbox" checked={optNts} onChange={(e) => setOptNts(e.target.checked)} className="accent-emerald-600" />
-                국세청 휴·폐업 조회 (초고속·2~3초)
+                국세청 휴·폐업 조회
               </label>
-              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+              <label
+                className={`inline-flex items-center gap-1.5 font-semibold cursor-pointer whitespace-nowrap ${
+                  quality?.opendart_configured === false ? 'text-slate-400' : 'text-teal-800'
+                }`}
+                title={quality?.opendart_configured === false ? '서버 .env에 OPENDART_API_KEY 등록 시 활성화' : '대표자·사업자번호·주소·홈페이지·매출액 최신화'}
+              >
+                <input
+                  type="checkbox"
+                  checked={optOpendart}
+                  onChange={(e) => setOptOpendart(e.target.checked)}
+                  className="accent-teal-600"
+                />
+                OpenDART 공시{quality?.opendart_configured === false ? ' (키 미설정)' : ''}
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer whitespace-nowrap">
                 <input type="checkbox" checked={optHomepage} onChange={(e) => setOptHomepage(e.target.checked)} className="accent-blue-600" />
-                홈페이지 생존확인
+                홈페이지 실시간 접속
               </label>
-              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                <input type="checkbox" checked={optKipris} onChange={(e) => setOptKipris(e.target.checked)} className="accent-blue-600" />
-                KIPRIS 특허 최신화
-              </label>
-              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                <input type="checkbox" checked={optNtis} onChange={(e) => setOptNtis(e.target.checked)} className="accent-blue-600" />
-                NTIS 국가R&D 최신화
-              </label>
-              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer whitespace-nowrap">
                 <input type="checkbox" checked={optAi} onChange={(e) => setOptAi(e.target.checked)} className="accent-blue-600" />
-                AI 적합도 재분석
+                키워드·AI 재분석
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer whitespace-nowrap">
+                <input type="checkbox" checked={optKipris} onChange={(e) => setOptKipris(e.target.checked)} className="accent-purple-600" />
+                KIPRIS 특허 건별저장·링크
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer whitespace-nowrap">
+                <input type="checkbox" checked={optNtis} onChange={(e) => setOptNtis(e.target.checked)} className="accent-indigo-600" />
+                NTIS 국가R&D 건별저장·링크
               </label>
             </div>
 
@@ -365,6 +381,11 @@ export default function CompaniesPage() {
                     </span>
                   </>
                 )}
+                {(enrichJob.stats?.opendart_matched > 0 || enrichJob.stats?.opendart_not_listed > 0) && (
+                  <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 font-semibold">
+                    OpenDART 공시 반영 {enrichJob.stats.opendart_matched}개사 (미공시 {enrichJob.stats.opendart_not_listed})
+                  </span>
+                )}
                 {(enrichJob.stats?.homepage_ok > 0 || enrichJob.stats?.homepage_fail > 0) && (
                   <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">
                     홈페이지 정상 {enrichJob.stats.homepage_ok} / 접속실패 {enrichJob.stats.homepage_fail}
@@ -372,17 +393,17 @@ export default function CompaniesPage() {
                 )}
                 {enrichJob.stats?.kipris_updated > 0 && (
                   <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">
-                    KIPRIS 특허 갱신 {enrichJob.stats.kipris_updated}건
+                    KIPRIS 특허 {enrichJob.stats.kipris_updated}개사 · {enrichJob.stats.kipris_patents_saved ?? 0}건 저장
                   </span>
                 )}
                 {enrichJob.stats?.ntis_updated > 0 && (
                   <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">
-                    NTIS R&D 갱신 {enrichJob.stats.ntis_updated}건
+                    NTIS R&D {enrichJob.stats.ntis_updated}개사 · {enrichJob.stats.ntis_projects_saved ?? 0}건 저장
                   </span>
                 )}
                 {enrichJob.stats?.ai_updated > 0 && (
                   <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold">
-                    AI 재분석 {enrichJob.stats.ai_updated}건
+                    키워드·AI 재분석 {enrichJob.stats.ai_updated}건
                   </span>
                 )}
               </div>
