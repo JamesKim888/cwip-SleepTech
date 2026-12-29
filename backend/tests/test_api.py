@@ -323,3 +323,12 @@ def test_full_sleeptech_workflow():
         assert reset_res.json()["deleted_responses"] >= 2
         after_reset = client.get("/api/analytics/survey-items", headers=admin_hdr).json()
         assert after_reset["meta"]["total_submitted"] == 0
+
+        # 11. NTIS HTML 태그 제거 및 비기업(학회) 필터 검증
+        from app.services.ntis_service import _clean_org_name, _is_likely_company, _strip_html
+
+        assert _clean_org_name('(주)<span class="search_word">수면</span>과 건강') == "수면과 건강"
+        assert _strip_html('코골이 및 <span class="search_word">수면</span>무호흡 치료기기') == "코골이 및 수면무호흡 치료기기"
+        assert _is_likely_company('대한<span class="search_word">수면</span>의학회') is False
+        assert _is_likely_company('대한<span class="search_word">수면</span>학회') is False
+        assert _is_likely_company('(주)<span class="search_word">수면</span>과 건강') is True

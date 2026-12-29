@@ -1,3 +1,4 @@
+import html
 import json
 import re
 from typing import Any
@@ -11,6 +12,20 @@ from app.core.config import get_settings
 from app.models.entities import Company, DiscoveryCandidate, DiscoveryJob
 from app.services.kipris_service import discover_companies_from_kipris
 from app.services.ntis_service import discover_companies_from_ntis
+
+
+def _clean_text(text: str) -> str:
+    if not text:
+        return ""
+    s = html.unescape(str(text))
+    s = re.sub(r"<[^>]+>", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _clean_company_name(name: str) -> str:
+    s = _clean_text(name)
+    s = re.sub(r"\(\s*주\s*\)|㈜|주식회사", "", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
 
 settings = get_settings()
 
@@ -28,7 +43,7 @@ CATEGORY_KEYWORDS: dict[str, list[tuple[str, int]]] = {
     ],
     "MEDICAL_DEVICE": [
         ("양압기", 25), ("CPAP", 25), ("수면무호흡", 24), ("수면다원검사", 24),
-        ("PSG", 18), ("코골이 방지", 20), ("의료기기", 14), ("식약처", 12),
+        ("PSG", 18), ("코골이", 20), ("구강삽입", 18), ("의료기기", 14), ("치료기기", 16), ("식약처", 12),
         ("FDA", 12), ("뇌파", 14), ("EEG", 14), ("구강장치", 16),
     ],
     "DIGITAL_HEALTH": [
@@ -501,7 +516,8 @@ def run_discovery_pipeline(
             if src == "RND" and use_live_fetch and settings.ntis_api_key:
                 ntis_items, ntis_err = discover_companies_from_ntis(
                     keyword=query_keyword,
-                    max_rows=20,
+                    max_rows=80,
+                    max_companies=12 if source_type == "RND" else 6,
                 )
                 if ntis_items and not ntis_err:
                     raw_items.extend(ntis_items)
@@ -523,19 +539,26 @@ def run_discovery_pipeline(
     }
 
     active_count = 0
+    created_count = 0
     engine_used = "local_domain_engine"
 
     for item in raw_items:
+        clean_name = _clean_company_name(item["company_name"])
+        if not clean_name:
+            continue
+        clean_snippet = _clean_text(item["raw_snippet"])
+        clean_rnd = _clean_text(item.get("rnd_projects_found", ""))
+
         analysis = analyze_with_llm_if_configured(
-            company_name=item["company_name"],
-            raw_text=item["raw_snippet"],
+            company_name=clean_name,
+            raw_text=clean_snippet,
             source_type=item["source_type"],
             patent_count=item.get("patent_count_found", 0),
-            rnd_text=item.get("rnd_projects_found", ""),
+            rnd_text=clean_rnd,
         )
         engine_used = analysis.get("engine_used", engine_used)
 
-        norm_name = re.sub(r"\(주\)|주식회사|\s+", "", item["company_name"]).lower()
+        norm_name = re.sub(r"\(주\)|주식회사|㈜|\s+", "", clean_name).lower()
         dup_id = existing_companies.get(norm_name)
 
         if analysis["predicted_activity"] == "ACTIVE_SLEEPTECH":
@@ -543,20 +566,20 @@ def run_discovery_pipeline(
 
         candidate = DiscoveryCandidate(
             job_id=job.id,
-            company_name=item["company_name"],
+            company_name=clean_name,
             website=item.get("website", ""),
             region_sido=item.get("region_sido", ""),
             source_type=item["source_type"],
-            source_label=item.get("source_label", item["source_type"]),
+            source_label=_clean_text(item.get("source_label", item["source_type"])),
             source_url=item.get("source_url", ""),
-            raw_snippet=item["raw_snippet"],
-            ai_summary=analysis["ai_summary"],
+            raw_snippet=clean_snippet,
+            ai_summary=_clean_text(analysis["ai_summary"]),
             predicted_category=analysis["predicted_category"],
             predicted_stage=analysis["predicted_stage"],
-            extracted_tech=analysis["extracted_tech"],
-            extracted_products=analysis["extracted_products"],
+            extracted_tech=_clean_text(analysis["extracted_tech"]),
+            extracted_products=_clean_text(analysis["extracted_products"]),
             patent_count_found=item.get("patent_count_found", 0),
-            rnd_projects_found=item.get("rnd_projects_found", ""),
+            rnd_projects_found=clean_rnd,
             relevance_score=int(analysis["relevance_score"]),
             predicted_activity=analysis["predicted_activity"],
             activity_rationale=analysis["activity_rationale"],
@@ -567,8 +590,9 @@ def run_discovery_pipeline(
             review_status="PENDING",
         )
         db.add(candidate)
+        created_count += 1
 
-    job.found_count = len(raw_items)
+    job.found_count = created_count
     job.active_count = active_count
     job.engine_used = f"{engine_used} + {','.join(live_sources_used)}" if live_sources_used else engine_used
     job.status = "COMPLETED"

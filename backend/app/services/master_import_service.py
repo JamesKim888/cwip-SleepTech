@@ -472,14 +472,35 @@ def load_bundled_master_companies(db: Session) -> dict[str, Any]:
 
 
 def cleanup_existing_company_names(db: Session) -> int:
-    """기존 운영 DB에 저장된 기업명에서 '(주)', '㈜', '주식회사'를 일괄 제거 (멱등 마이그레이션)."""
-    from app.models.entities import SurveyResponse
+    """기존 운영 DB에 저장된 기업명/발굴후보에서 '(주)', '㈜', '주식회사' 및 HTML 태그를 일괄 제거 (멱등 마이그레이션)."""
+    import html as _html
+    from app.models.entities import DiscoveryCandidate, SurveyResponse
+
+    def _strip_tags(val: str) -> str:
+        s = _html.unescape(str(val or ""))
+        s = re.sub(r"<[^>]+>", "", s)
+        return re.sub(r"\s+", " ", s).strip()
 
     changed = 0
     for comp in db.query(Company).all():
-        cleaned = clean_company_display_name(comp.name)
+        cleaned = clean_company_display_name(_strip_tags(comp.name))
         if cleaned and cleaned != comp.name:
             comp.name = cleaned
+            changed += 1
+
+    # 기존 발굴 후보에 섞인 NTIS HTML 태그(<span class="search_word">) 및 '(주)' 일괄 정리
+    for cand in db.query(DiscoveryCandidate).all():
+        c_dirty = False
+        new_name = clean_company_display_name(_strip_tags(cand.company_name))
+        if new_name and new_name != cand.company_name:
+            cand.company_name = new_name
+            c_dirty = True
+        for attr in ("raw_snippet", "ai_summary", "rnd_projects_found", "extracted_products"):
+            old_v = getattr(cand, attr, "") or ""
+            if "<" in old_v or "&lt;" in old_v:
+                setattr(cand, attr, _strip_tags(old_v))
+                c_dirty = True
+        if c_dirty:
             changed += 1
 
     # 설문 응답 answers_json 내 q1_1_company_name 및 Q16 레거시 언더바 표기 함께 정리

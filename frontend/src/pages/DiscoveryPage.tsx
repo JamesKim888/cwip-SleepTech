@@ -29,6 +29,15 @@ const SOURCE_OPTIONS = [
   { value: 'EXHIBITION', label: '전시박람회 참가기업' },
 ];
 
+function cleanDisplayText(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<[^>]+>/g, '')
+    .replace(/\(\s*주\s*\)|㈜|주식회사/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export default function DiscoveryPage() {
   const [sourceType, setSourceType] = useState('PATENT');
   const [keyword, setKeyword] = useState('수면');
@@ -259,7 +268,12 @@ export default function DiscoveryPage() {
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-2 flex-1 min-w-[280px]">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-base font-bold text-slate-900">{c.company_name}</span>
+                        <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-slate-800 text-white whitespace-nowrap">
+                          후보 기업
+                        </span>
+                        <span className="text-base font-extrabold text-slate-900">
+                          {cleanDisplayText(c.company_name) || '(기업명 미확인)'}
+                        </span>
                         <span className={`px-2 py-0.5 text-xs font-semibold rounded-full border ${actMeta.badge}`}>
                           AI 판정: {actMeta.label}
                         </span>
@@ -276,7 +290,7 @@ export default function DiscoveryPage() {
                         )}
                       </div>
 
-                      <p className="text-sm text-slate-700 leading-relaxed">{c.ai_summary}</p>
+                      <p className="text-sm text-slate-700 leading-relaxed">{(c.ai_summary || '').replace(/<[^>]+>/g, '')}</p>
 
                       <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1.5">
                         <div>
@@ -303,7 +317,7 @@ export default function DiscoveryPage() {
                         </div>
                         {c.rnd_projects_found && (
                           <div className="text-slate-600">
-                            <span className="font-semibold">R&D:</span> {c.rnd_projects_found}
+                            <span className="font-semibold">R&D:</span> {(c.rnd_projects_found || '').replace(/<[^>]+>/g, '')}
                           </div>
                         )}
                         {c.website && (

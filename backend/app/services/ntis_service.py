@@ -1,3 +1,4 @@
+import html
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -13,8 +14,11 @@ from app.core.config import get_settings
 NTIS_PROJECT_API = "https://www.ntis.go.kr/rndopen/openApi/public_project"
 
 NON_CORP_MARKERS = (
-    "대학교", "대학", "산학협력단", "연구원", "연구소", "재단법인", "사단법인",
-    "병원", "의료원", "진흥원", "공사", "공단", "청", "위원회",
+    "대학교", "대학", "학교", "산학협력단", "연구원", "연구소", "재단법인", "사단법인",
+    "병원", "의료원", "의원", "클리닉", "치과", "한의원",
+    "학회", "의학회", "협회", "진흥원", "공사", "공단", "센터", "사업단", "추진단",
+    "국립", "도립", "시립", "보건소", "질병관리", "식품의약품", "농촌진흥",
+    "기상청", "정부", "구청", "시청", "군청", "교육청", "위원회", "복지관",
 )
 SLEEP_FILTER_TERMS = (
     "수면", "슬립", "코골이", "무호흡", "불면", "양압", "매트리스", "베개", "취침",
@@ -22,18 +26,32 @@ SLEEP_FILTER_TERMS = (
 )
 
 
+def _strip_html(text: str) -> str:
+    if not text:
+        return ""
+    s = html.unescape(text)
+    s = re.sub(r"<[^>]+>", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _clean_org_name(raw: str) -> str:
+    s = _strip_html(raw)
+    s = re.sub(r"\(\s*주\s*\)|㈜|주식회사", "", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
 def _find_text(elem: ET.Element, paths: tuple[str, ...]) -> str:
     for path in paths:
         node = elem.find(path)
         if node is not None:
-            txt = "".join(node.itertext()).strip()
+            txt = _strip_html("".join(node.itertext()))
             if txt:
-                return re.sub(r"\s+", " ", txt)
+                return txt
     return ""
 
 
 def _is_likely_company(org_name: str) -> bool:
-    name = (org_name or "").strip()
+    name = _strip_html(org_name)
     if not name or len(name) < 2:
         return False
     if any(m in name for m in NON_CORP_MARKERS):
@@ -101,8 +119,10 @@ def _call_ntis_public_project(
             node,
             (
                 "ResearchAgency/Name",
+                "ResearchAgency/Korean",
                 "ResearchAgencyName",
                 "ResearchAgency",
+                "LeadAgency/Name",
                 "OrganName",
                 "ORG_NM",
                 "rschInstNm",
@@ -152,7 +172,7 @@ def _call_ntis_public_project(
 
 def discover_companies_from_ntis(
     keyword: str,
-    max_rows: int = 30,
+    max_rows: int = 80,
     max_companies: int = 12,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """NTIS 국가R&D 과제검색 서비스(전체용) 실시간 호출로 슬립테크 R&D 수행기업 발굴."""
@@ -166,14 +186,25 @@ def discover_companies_from_ntis(
 
     grouped: dict[str, list[dict[str, str]]] = defaultdict(list)
     for p in items:
-        if _is_likely_company(p["org"]):
-            grouped[p["org"]].append(p)
+        raw_org = _strip_html(p["org"])
+        if not _is_likely_company(raw_org):
+            continue
+        clean_org = _clean_org_name(raw_org)
+        if clean_org and len(clean_org) >= 2:
+            grouped[clean_org].append(p)
+
+    # 최근 3년 과제 보유 기업 & 과제 수 많은 기업 우선 정렬
+    def _sort_key(kv: tuple[str, list[dict[str, str]]]) -> tuple[int, int]:
+        plist = kv[1]
+        recent = sum(1 for p in plist if _is_recent_3y(p["year"]))
+        return (recent, len(plist))
 
     results: list[dict[str, Any]] = []
-    for org, plist in sorted(grouped.items(), key=lambda kv: len(kv[1]), reverse=True)[:max_companies]:
-        recent_cnt = sum(1 for p in plist if _is_recent_3y(p["year"]))
-        titles = [f"[{p['year'][:4] if p['year'] else '-'}] {p['title']}" for p in plist[:3] if p["title"]]
-        first = plist[0]
+    for org, plist in sorted(grouped.items(), key=_sort_key, reverse=True)[:max_companies]:
+        plist_sorted = sorted(plist, key=lambda p: p["year"][:4] if p["year"] else "0000", reverse=True)
+        recent_cnt = sum(1 for p in plist_sorted if _is_recent_3y(p["year"]))
+        titles = [f"[{p['year'][:4] if p['year'] else '-'}] {p['title']}" for p in plist_sorted[:3] if p["title"]]
+        first = plist_sorted[0]
         results.append(
             {
                 "company_name": org,
@@ -183,7 +214,7 @@ def discover_companies_from_ntis(
                 "source_label": f"NTIS 국가R&D 실시간 API ({search_kw})",
                 "source_url": "https://www.ntis.go.kr/",
                 "raw_snippet": (
-                    f"[NTIS 국가R&D '{search_kw}' · 과제 {len(plist)}건(최근3년 {recent_cnt}건)] "
+                    f"[NTIS 국가R&D '{search_kw}' · 과제 {len(plist_sorted)}건(최근3년 {recent_cnt}건)] "
                     f"{' / '.join(titles)}. {first['summary'][:200]}"
                 ),
                 "patent_count_found": 0,

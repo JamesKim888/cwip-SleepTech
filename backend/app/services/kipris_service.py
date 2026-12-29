@@ -1,3 +1,4 @@
+import html
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -13,7 +14,7 @@ KIPRIS_BASE = "http://plus.kipris.or.kr/kipo-api/kipi/patUtiModInfoSearchSevice"
 
 # 기업 법인 판별 및 비기업(대학·연구소·개인) 필터용 키워드
 CORP_MARKERS = ("주식회사", "(주)", "㈜", "유한회사", "(유)", "합자회사", "inc", "corp", "co.,", "ltd", "llc", "랩", "테크", "바이오", "메드", "헬스")
-NON_CORP_MARKERS = ("대학교", "산학협력단", "연구원", "재단법인", "사단법인", "병원", "대한민국", "국방과학", "한국전자통신", "한국과학기술")
+NON_CORP_MARKERS = ("대학교", "학교", "산학협력단", "연구원", "재단법인", "사단법인", "병원", "학회", "의학회", "협회", "센터", "사업단", "대한민국", "국방과학", "한국전자통신", "한국과학기술")
 
 SLEEP_FILTER_TERMS = (
     "수면", "슬립", "코골이", "무호흡", "불면", "양압", "매트리스", "베개", "취침", "숙면",
@@ -23,13 +24,24 @@ SLEEP_FILTER_TERMS = (
 
 def _xml_text(elem: ET.Element, tag: str) -> str:
     node = elem.find(tag)
-    return (node.text or "").strip() if node is not None else ""
+    if node is None:
+        return ""
+    raw = "".join(node.itertext())
+    s = html.unescape(raw)
+    s = re.sub(r"<[^>]+>", "", s)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def _normalize_applicant_name(raw_name: str) -> str:
-    name = re.sub(r"\s+", " ", raw_name).strip()
+    name = re.sub(r"<[^>]+>", "", html.unescape(raw_name or ""))
+    name = re.sub(r"\s+", " ", name).strip()
     name = re.sub(r"\([^)]*국적[^)]*\)", "", name).strip()
     return name
+
+
+def _clean_corp_display_name(name: str) -> str:
+    s = re.sub(r"\(\s*주\s*\)|㈜|주식회사", "", name or "")
+    return re.sub(r"\s{2,}", " ", s).strip()
 
 
 def _is_likely_company(name: str) -> bool:
@@ -145,7 +157,9 @@ def discover_companies_from_kipris(
         for part in re.split(r"[|;,]", raw_apps):
             name = _normalize_applicant_name(part)
             if _is_likely_company(name):
-                grouped[name].append(pt)
+                display_name = _clean_corp_display_name(name)
+                if display_name and len(display_name) >= 2:
+                    grouped[display_name].append(pt)
 
     discovered: list[dict[str, Any]] = []
     sorted_groups = sorted(grouped.items(), key=lambda kv: len(kv[1]), reverse=True)
