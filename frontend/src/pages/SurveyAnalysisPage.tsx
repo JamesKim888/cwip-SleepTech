@@ -709,7 +709,7 @@ export default function SurveyAnalysisPage() {
           {/* Q1-4 매출 추이 */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Q2-4. 최근 3개년 연간 매출액 분포 추이 (2024 ~ 2026 예상)</h2>
+              <h2 className="text-sm font-bold text-slate-900">Q2-5. 최근 3개년 연간 매출액 분포 추이 (2024 ~ 2026 예상)</h2>
               <p className="text-xs text-slate-500">매출 구간별 2024년 실적, 2025년 실적, 2026년 예상 매출 변화</p>
             </div>
             <ResponsiveContainer width="100%" height={280}>
@@ -752,7 +752,7 @@ export default function SurveyAnalysisPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Q2-5. 기업 총 인원 vs 슬립테크 종사 인원</h2>
+                <h2 className="text-sm font-bold text-slate-900">Q2-6. 기업 총 인원 vs 슬립테크 종사 인원</h2>
                 <p className="text-xs text-slate-500">전체 임직원 규모 대비 슬립테크 전담 인력 분포 비교</p>
               </div>
               <ResponsiveContainer width="100%" height={250}>
@@ -774,7 +774,7 @@ export default function SurveyAnalysisPage() {
                 <DistTable items={part1.q1_2_founded} />
               </div>
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
-                <h2 className="text-sm font-bold text-slate-900">Q1-6. 설문 응답 담당 부서</h2>
+                <h2 className="text-sm font-bold text-slate-900">Q2-4. 설문 응답 담당 부서</h2>
                 <DistTable items={part1.q3_3_departments} />
               </div>
             </div>

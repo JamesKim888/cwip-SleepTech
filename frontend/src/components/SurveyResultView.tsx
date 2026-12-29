@@ -38,18 +38,18 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
           <div><span className="text-slate-500">Q1-3. 회사 전화번호:</span> <strong>{a.q3_4_company_phone || response.respondent_phone || '-'}</strong></div>
           <div><span className="text-slate-500">Q1-4. 휴대폰(사은품용):</span> <strong>{a.q3_5_mobile || '-'}</strong></div>
           <div><span className="text-slate-500">Q1-5. 이메일:</span> <strong>{a.q3_6_email || response.respondent_email || '-'}</strong></div>
-          <div><span className="text-slate-500">Q1-6. 부서:</span> <strong>{deptLabel}</strong></div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-1. 기업명</span><strong className="text-sm text-slate-900">{a.q1_1_company_name || '-'}</strong></div>
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-2. 설립연도 / Q3. 기업규모</span><strong>{a.q1_2_founded_year || '-'}년 · {a.q2_company_size || '-'}</strong></div>
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-3. 본사 소재지</span><strong>{a.q1_3_region || '-'}</strong></div>
+          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-4. 부서</span><strong>{deptLabel}</strong></div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="border rounded-lg overflow-hidden">
-            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q2-4. 3개년 매출 현황</div>
+            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q2-5. 3개년 매출 현황</div>
             <div className="divide-y">
               {Q1_4_REVENUE_ROWS.map((r) => (
                 <div key={r} className="px-3 py-2 flex justify-between">
@@ -61,7 +61,7 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
           </div>
 
           <div className="border rounded-lg overflow-hidden">
-            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q2-5. 인원 현황</div>
+            <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b">Q2-6. 인원 현황</div>
             <div className="divide-y">
               {Q1_5_STAFF_ROWS.map((r) => (
                 <div key={r} className="px-3 py-2 flex justify-between">
