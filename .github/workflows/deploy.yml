@@ -75,7 +75,7 @@ jobs:
           SSH_HOST: ${{ secrets.HOST }}
           SSH_USER: ${{ secrets.USERNAME }}
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" << 'EOF'
+          ssh -T -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" bash -s << 'EOF'
             set -e
             cd ~/cwip-SleepTech
 
@@ -118,17 +118,21 @@ jobs:
               > ~/cwip-SleepTech/server.log 2>&1 < /dev/null &
             echo $! > ~/cwip-SleepTech/server.pid
 
-            # 기동 헬스체크 (최대 20초 대기)
-            for i in $(seq 1 10); do
-              if curl -fsS "http://127.0.0.1:${APP_PORT}/api/health"; then
-                echo ""
+            # 기동 헬스체크 (최대 30초 대기)
+            HEALTHY=0
+            for i in $(seq 1 15); do
+              if RES=$(curl -fsS "http://127.0.0.1:${APP_PORT}/api/health" 2>/dev/null); then
+                echo "$RES"
                 echo "Deployment healthy on port ${APP_PORT}"
-                exit 0
+                HEALTHY=1
+                break
               fi
               sleep 2
             done
 
-            echo "Health check failed. Last 50 lines of server.log:"
-            tail -n 50 ~/cwip-SleepTech/server.log || true
-            exit 1
+            if [ "$HEALTHY" -ne 1 ]; then
+              echo "Health check failed. Last 50 lines of server.log:"
+              tail -n 50 ~/cwip-SleepTech/server.log || true
+              exit 1
+            fi
           EOF
