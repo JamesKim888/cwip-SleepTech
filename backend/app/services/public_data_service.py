@@ -26,7 +26,7 @@ from app.services.master_import_service import normalize_company_name, parse_reg
 NPS_V2_SEARCH_URL = "https://apis.data.go.kr/B552015/NpsBplcInfoInqireServiceV2/getBassInfoSearchV2"
 NPS_V2_DETAIL_URL = "https://apis.data.go.kr/B552015/NpsBplcInfoInqireServiceV2/getDetailInfoSearchV2"
 FSC_OUTLINE_V2_URL = "https://apis.data.go.kr/1160100/service/GetCorpBasicInfoService_V2/getCorpOutline_V2"
-FSC_INCOSTAT_V2_URL = "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getIncoStat_V2"
+FSC_SUMM_FINA_V2_URL = "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2"
 
 SIDO_PATTERN = (
     r"(?:서울특별시|서울시|서울|부산광역시|부산시|부산|대구광역시|대구시|대구|"
@@ -278,44 +278,58 @@ def fetch_nps_workplace_info(company_name: str, brn: str | None = None) -> dict[
 
     brn_digits = re.sub(r"\D", "", str(brn or ""))
     brn_prefix6 = brn_digits[:6] if len(brn_digits) >= 6 else ""
-    params: dict[str, Any] = {
-        "serviceKey": key,
-        "wkpl_nm": company_name.strip(),
-        "pageNo": 1,
-        "numOfRows": 10,
-        "dataType": "json",
-    }
-    if brn_prefix6:
-        params["bzowr_rgst_no"] = brn_prefix6
 
-    try:
-        r = httpx.get(NPS_V2_SEARCH_URL, params=params, timeout=10.0)
+    def _query_nps(use_brn: bool) -> tuple[bool, list[dict[str, Any]], str]:
+        params: dict[str, Any] = {
+            "serviceKey": key,
+            "wkplNm": company_name.strip(),
+            "pageNo": 1,
+            "numOfRows": 30,
+            "dataType": "json",
+        }
+        if use_brn and brn_prefix6:
+            params["bzowrRgstNo"] = brn_prefix6
+        r = httpx.get(NPS_V2_SEARCH_URL, params=params, timeout=12.0)
         if r.status_code == 403 or "SERVICE_KEY_IS_NOT_REGISTERED_ERROR" in r.text:
-            return {"available": False, "found": False, "error": "data.go.kr 국민연금 V2 활용신청 필요"}
+            return False, [], "data.go.kr 국민연금 V2 활용신청 필요"
         if r.status_code != 200:
-            return {"available": True, "found": False, "error": f"HTTP {r.status_code}"}
+            return True, [], f"HTTP {r.status_code}"
         body = r.json()
-        items = (
+        raw_items = (
             body.get("response", {}).get("body", {}).get("items", {}).get("item")
             if isinstance(body, dict)
             else None
         )
-        if isinstance(items, dict):
-            items = [items]
-        if not items:
-            return {"available": True, "found": False, "error": ""}
+        if isinstance(raw_items, dict):
+            raw_items = [raw_items]
+        return True, raw_items or [], ""
 
+    try:
+        available, items, err = _query_nps(use_brn=bool(brn_prefix6))
+        if not available:
+            return {"available": False, "found": False, "error": err}
+        if not items and brn_prefix6:
+            available, items, err = _query_nps(use_brn=False)
+            if not available:
+                return {"available": False, "found": False, "error": err}
+        if not items:
+            return {"available": True, "found": False, "error": err}
+
+        # 정상 등록 사업장(wkplJnngStcd == "1") 우선 + 최신 기준년월(dataCrtYm) + 기업명 정확일치 우선
+        active_items = [x for x in items if str(x.get("wkplJnngStcd")) == "1"] or items
         norm_target = normalize_company_name(company_name)
-        best = None
-        for it in items:
+
+        def _score_item(it: dict[str, Any]) -> tuple[int, int, int, str]:
             nm = str(it.get("wkplNm") or "")
-            if brn_prefix6 and str(it.get("bzowrRgstNo") or "").startswith(brn_prefix6):
-                best = it
-                break
-            if normalize_company_name(nm) == norm_target:
-                best = it
-                break
-        best = best or items[0]
+            nm_clean = re.sub(r"[\u3000\s]+", " ", nm).strip()
+            exact_nm = 1 if normalize_company_name(nm_clean) == norm_target else 0
+            brn_match = 1 if (brn_prefix6 and str(it.get("bzowrRgstNo") or "").startswith(brn_prefix6)) else 0
+            not_branch = 0 if any(k in nm_clean for k in ("지점", "공장", "일용", "영업소", "물류")) else 1
+            ym = str(it.get("dataCrtYm") or "")
+            return (brn_match, exact_nm, not_branch, ym)
+
+        active_items.sort(key=_score_item, reverse=True)
+        best = active_items[0]
 
         seq = best.get("seq")
         addr = str(best.get("wkplRoadNmDtlAddr") or best.get("wkplLotnoDtlAddr") or "").strip()
@@ -326,15 +340,19 @@ def fetch_nps_workplace_info(company_name: str, brn: str | None = None) -> dict[
             dr = httpx.get(
                 NPS_V2_DETAIL_URL,
                 params={"serviceKey": key, "seq": seq, "dataType": "json"},
-                timeout=10.0,
+                timeout=12.0,
             )
             if dr.status_code == 200:
                 dbody = dr.json()
-                ditem = dbody.get("response", {}).get("body", {}).get("item") or {}
-                if isinstance(ditem, list) and ditem:
-                    ditem = ditem[0]
+                d_raw = dbody.get("response", {}).get("body", {}).get("items", {}).get("item")
+                if isinstance(d_raw, list) and d_raw:
+                    ditem = d_raw[0]
+                elif isinstance(d_raw, dict):
+                    ditem = d_raw
+                else:
+                    ditem = {}
                 raw_cnt = str(ditem.get("jnngpCnt") or "").replace(",", "").strip()
-                if raw_cnt.isdigit():
+                if raw_cnt.isdigit() and int(raw_cnt) > 0:
                     jnngp_cnt = int(raw_cnt)
                 d_addr = str(ditem.get("wkplRoadNmDtlAddr") or ditem.get("wkplLotnoDtlAddr") or "").strip()
                 if is_detailed_address(d_addr):
@@ -354,9 +372,9 @@ def fetch_nps_workplace_info(company_name: str, brn: str | None = None) -> dict[
 
 
 def fetch_fsc_corp_info(company_name: str, brn: str | None = None) -> dict[str, Any]:
-    """공공데이터포털 금융위원회 기업기본정보/재무정보 V2 조회 (비상장 외감법인 3개년 매출·인원·주소).
+    """공공데이터포털 금융위원회 기업기본정보/요약재무제표 V2 조회 (비상장 외감법인 3개년 매출·영업이익·인원·주소).
 
-    data.go.kr에서 '금융위원회_기업기본정보' / '금융위원회_기업재무정보' 활용신청 완료 시 자동 동작합니다.
+    data.go.kr에서 '금융위원회_기업기본정보' / '금융위원회_기업 재무정보' 활용신청 완료 시 자동 동작합니다.
     """
     key = get_settings().effective_data_go_kr_key
     if not key:
@@ -369,10 +387,10 @@ def fetch_fsc_corp_info(company_name: str, brn: str | None = None) -> dict[str, 
                 "serviceKey": key,
                 "corpNm": company_name.strip(),
                 "pageNo": 1,
-                "numOfRows": 10,
+                "numOfRows": 50,
                 "resultType": "json",
             },
-            timeout=10.0,
+            timeout=12.0,
         )
         if r.status_code == 403 or "SERVICE_KEY_IS_NOT_REGISTERED_ERROR" in r.text:
             return {"available": False, "found": False, "error": "data.go.kr 금융위원회 기업기본정보 V2 활용신청 필요"}
@@ -397,10 +415,13 @@ def fetch_fsc_corp_info(company_name: str, brn: str | None = None) -> dict[str, 
             if brn_digits and it_brn == brn_digits:
                 best = it
                 break
-            if normalize_company_name(str(it.get("corpNm") or "")) == norm_target:
-                best = it
-                break
-        best = best or items[0]
+        if best is None:
+            for it in items:
+                if normalize_company_name(str(it.get("corpNm") or "")) == norm_target:
+                    best = it
+                    break
+        if best is None:
+            return {"available": True, "found": False, "error": ""}
 
         crno = str(best.get("crno") or "").strip()
         addr = str(best.get("enpBsadr") or "").strip()
@@ -412,40 +433,50 @@ def fetch_fsc_corp_info(company_name: str, brn: str | None = None) -> dict[str, 
 
         fin_rows: list[dict[str, Any]] = []
         if crno:
-            curr_year = datetime.now().year
-            for y in (curr_year - 1, curr_year - 2, curr_year - 3):
-                fr = httpx.get(
-                    FSC_INCOSTAT_V2_URL,
-                    params={
-                        "serviceKey": key,
-                        "crno": crno,
-                        "bizYear": str(y),
-                        "pageNo": 1,
-                        "numOfRows": 10,
-                        "resultType": "json",
-                    },
-                    timeout=10.0,
-                )
-                if fr.status_code != 200 or "SERVICE_KEY_IS_NOT_REGISTERED_ERROR" in fr.text:
-                    break
+            fr = httpx.get(
+                FSC_SUMM_FINA_V2_URL,
+                params={
+                    "serviceKey": key,
+                    "crno": crno,
+                    "pageNo": 1,
+                    "numOfRows": 40,
+                    "resultType": "json",
+                },
+                timeout=12.0,
+            )
+            if fr.status_code == 200 and "SERVICE_KEY_IS_NOT_REGISTERED_ERROR" not in fr.text:
                 fbody = fr.json()
                 fitems = fbody.get("response", {}).get("body", {}).get("items", {}).get("item") or []
                 if isinstance(fitems, dict):
                     fitems = [fitems]
-                if not fitems:
-                    continue
-                row = next((x for x in fitems if x.get("fnclDcdNm", "").startswith("연결")), fitems[0])
-                rev_raw = re.sub(r"[^0-9\-]", "", str(row.get("enpSaleAmt") or ""))
-                op_raw = re.sub(r"[^0-9\-]", "", str(row.get("enpBzopPft") or ""))
-                rev_m = round(int(rev_raw) / 1_000_000) if rev_raw and rev_raw != "-" else None
-                op_m = round(int(op_raw) / 1_000_000) if op_raw and op_raw != "-" else None
-                if rev_m is not None or op_m is not None:
-                    fin_rows.append({
-                        "year": y,
-                        "revenue_krw_million": rev_m,
-                        "operating_profit_krw_million": op_m,
-                        "source": "금융위(공공)",
-                    })
+
+                by_year: dict[int, dict[str, Any]] = {}
+                for row in fitems:
+                    raw_y = str(row.get("bizYear") or "").strip()
+                    if not raw_y.isdigit():
+                        continue
+                    y = int(raw_y)
+                    is_cfs = str(row.get("fnclDcdNm") or "").startswith("연결")
+                    if y in by_year and by_year[y].get("_is_cfs") and not is_cfs:
+                        continue
+                    rev_raw = re.sub(r"[^0-9\-]", "", str(row.get("enpSaleAmt") or ""))
+                    op_raw = re.sub(r"[^0-9\-]", "", str(row.get("enpBzopPft") or ""))
+                    rev_m = round(int(rev_raw) / 1_000_000) if rev_raw and rev_raw != "-" else None
+                    op_m = round(int(op_raw) / 1_000_000) if op_raw and op_raw != "-" else None
+                    if rev_m is not None or op_m is not None:
+                        by_year[y] = {
+                            "year": y,
+                            "revenue_krw_million": rev_m,
+                            "operating_profit_krw_million": op_m,
+                            "source": "금융위(공공)",
+                            "_is_cfs": is_cfs,
+                        }
+
+                for y in sorted(by_year.keys(), reverse=True)[:3]:
+                    rec = dict(by_year[y])
+                    rec.pop("_is_cfs", None)
+                    fin_rows.append(rec)
+                fin_rows.sort(key=lambda x: x["year"])
 
         return {
             "available": True,

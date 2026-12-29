@@ -830,6 +830,39 @@ def verify_company_opendart(
         apply_res = apply_opendart_to_company(company, info, db=db)
         if apply_res.get("duplicate_company"):
             info["duplicate_company"] = apply_res["duplicate_company"]
+
+    # OpenDART에 3개년 재무/인원이 없는 비상장 기업은 공공데이터(금융위 요약재무 + 국민연금 인원)로 추가 보강
+    extra_sources: list[str] = []
+    if not info.get("financial_history"):
+        fsc = fetch_fsc_corp_info(company.name, company.business_reg_no)
+        if fsc.get("found"):
+            if fsc.get("financial_history"):
+                company.financial_history = merge_financial_history(
+                    company.financial_history, fsc["financial_history"]
+                )
+                extra_sources.append("금융위 3개년 재무")
+            if fsc.get("employee_count") is not None and company.employee_count is None:
+                company.employee_count = int(fsc["employee_count"])
+            if fsc.get("founded_year") and not company.founded_year:
+                company.founded_year = int(fsc["founded_year"])
+            if fsc.get("address") and not is_detailed_address(company.address):
+                company.address = fsc["address"]
+
+    if info.get("employee_count") is None:
+        nps = fetch_nps_workplace_info(company.name, company.business_reg_no)
+        if nps.get("found") and nps.get("employee_count") is not None:
+            company.financial_history = merge_financial_history(
+                company.financial_history,
+                [{
+                    "year": nps.get("year") or datetime.now().year,
+                    "employee_count": nps["employee_count"],
+                    "source": "국민연금",
+                }],
+            )
+            extra_sources.append(f"국민연금 인원 {nps['employee_count']}명")
+
+    if info.get("found") or extra_sources:
+        sync_company_latest_metrics_from_history(company)
         db.commit()
         db.refresh(company)
         record_audit(
@@ -838,9 +871,12 @@ def verify_company_opendart(
             "OPENDART_VERIFY",
             "Company",
             str(company.id),
-            f"{company.name} ({info.get('corp_cls', '')}) 대표={info.get('ceo_nm', '-')}",
+            f"{company.name} ({info.get('corp_cls', '')}) {', '.join(extra_sources) if extra_sources else 'OpenDART 반영'}",
             request,
         )
+    if extra_sources:
+        info["found"] = True
+        info["extra_sources"] = extra_sources
     return {
         "opendart": info,
         "company": _serialize_company(company),
