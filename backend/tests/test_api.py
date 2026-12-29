@@ -37,9 +37,18 @@ def test_full_sleeptech_workflow():
         assert companies.status_code == 200
         assert len(companies.json()) == 270
         first_c = companies.json()[0]
-        assert first_c["name"] == "(주)세라젬"
+        assert first_c["name"] == "세라젬"
+        assert all("(주)" not in c["name"] and "주식회사" not in c["name"] and "㈜" not in c["name"] for c in companies.json())
         assert len(first_c["discovery_sources"]) >= 2
         assert first_c["survey_summary"]["status"] == "SUBMITTED"
+
+        # 공용 설문 기업명 한글(가나다순) 정렬 확인
+        pub_names = [x["name"] for x in client.get("/api/public/survey-companies").json()]
+        assert len(pub_names) == 270
+        assert all("(주)" not in n and "주식회사" not in n for n in pub_names)
+        assert pub_names[0][0] >= "가" and pub_names[0][0] <= "힣"
+        hangul_names = [n for n in pub_names if "가" <= n[0] <= "힣"]
+        assert hangul_names == sorted(hangul_names, key=lambda s: s.lower())
 
         # Add discovery source record & ensure survey linkage
         add_src = client.post(

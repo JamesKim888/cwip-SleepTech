@@ -25,7 +25,7 @@ from app.schemas.schemas import (
 from app.services.discovery_service import analyze_with_llm_if_configured
 from app.services.excel_service import generate_import_template, import_companies_from_excel
 from app.services.kipris_service import verify_company_patents_via_kipris
-from app.services.master_import_service import merge_discovery_sources
+from app.services.master_import_service import clean_company_display_name, merge_discovery_sources
 from app.services.ntis_service import verify_company_rnd_via_ntis
 from app.services.scoring_service import compute_global_fit_score
 
@@ -132,6 +132,7 @@ def create_company(
     current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
 ):
     data = payload.model_dump()
+    data["name"] = clean_company_display_name(data.get("name", ""))
     if data.get("business_reg_no") == "":
         data["business_reg_no"] = None
     if data.get("business_reg_no"):
@@ -310,6 +311,8 @@ def update_company(
         raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
 
     updates = payload.model_dump(exclude_unset=True)
+    if "name" in updates and updates["name"]:
+        updates["name"] = clean_company_display_name(updates["name"])
     if "business_reg_no" in updates and updates["business_reg_no"] == "":
         updates["business_reg_no"] = None
     for k, v in updates.items():

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models.entities import Company, SurveyInvitation
 from app.core.security_guard import decrypt_answers_dict, decrypt_pii
+from app.services.master_import_service import clean_company_display_name
 from app.services.master_import_service import import_master_rows
 from app.services.scoring_service import (
     ACTIVITY_LABELS,
@@ -124,7 +125,7 @@ def import_companies_from_excel(db: Session, file_bytes: bytes) -> dict[str, Any
 
             has_global = _str(20, "N").upper() in ("Y", "YES", "TRUE", "1", "있음")
             comp = Company(
-                name=name,
+                name=clean_company_display_name(name),
                 business_reg_no=brn,
                 ceo_name=_str(2),
                 region_sido=_str(3),

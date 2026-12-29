@@ -55,6 +55,29 @@ SIDO_NORMALIZE = [
 ]
 
 
+def clean_company_display_name(name: str) -> str:
+    """기업명 표시용에서 '(주)', '㈜', '주식회사'를 제거하고 공백을 정리."""
+    s = re.sub(r"\s+", " ", str(name or "")).strip()
+    s = re.sub(r"\(\s*주\s*\)|㈜|주식회사", "", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
+
+def korean_company_sort_key(name: str) -> tuple[int, str]:
+    """한글(가나다순) 우선 -> 영문(A-Z) -> 숫자/기호 순 정렬 키."""
+    s = clean_company_display_name(name)
+    if not s:
+        return (3, "")
+    first = s[0]
+    if ("\uac00" <= first <= "\ud7a3") or ("\u3131" <= first <= "\u3163"):
+        group = 0
+    elif first.isascii() and first.isalpha():
+        group = 1
+    else:
+        group = 2
+    return (group, s.lower())
+
+
 def normalize_company_name(name: str) -> str:
     s = re.sub(r"\([^)]*\)", "", name or "")
     s = re.sub(r"주식회사|유한회사|㈜|\(주\)|\(유\)", "", s)
@@ -270,7 +293,8 @@ def import_master_rows(
             products_raw,
         ) = row
 
-        name = re.sub(r"\s+", " ", str(raw_name or "")).strip()
+        raw_clean = re.sub(r"\s+", " ", str(raw_name or "")).strip()
+        name = clean_company_display_name(raw_clean)
         if not name:
             continue
 
@@ -302,7 +326,7 @@ def import_master_rows(
         if any(k in name for k in ("삼성", "LG전자", "한화", "KB라이프", "셀트리온", "SK바이오팜", "아모레퍼시픽", "호텔롯데", "종근당", "한샘", "코웨이", "경동나비엔")):
             company_size = "LARGE"
 
-        disc_records, urls = build_discovery_sources(str(source_raw or ""), name, website)
+        disc_records, urls = build_discovery_sources(str(source_raw or ""), raw_clean, website)
         channels = {r["channel"] for r in disc_records}
         stage, certs, has_global = _infer_stage_and_certs(features, core_tech, products)
 
@@ -445,3 +469,30 @@ def import_master_rows(
 def load_bundled_master_companies(db: Session) -> dict[str, Any]:
     all_rows = list(MASTER_ROWS_PART1) + list(MASTER_ROWS_PART2)
     return import_master_rows(db, all_rows, actor_name="마스터DB 통합적재")
+
+
+def cleanup_existing_company_names(db: Session) -> int:
+    """기존 운영 DB에 저장된 기업명에서 '(주)', '㈜', '주식회사'를 일괄 제거 (멱등 마이그레이션)."""
+    from app.models.entities import SurveyResponse
+
+    changed = 0
+    for comp in db.query(Company).all():
+        cleaned = clean_company_display_name(comp.name)
+        if cleaned and cleaned != comp.name:
+            comp.name = cleaned
+            changed += 1
+
+    # 설문 응답 answers_json 내 q1_1_company_name도 함께 정리
+    for resp in db.query(SurveyResponse).all():
+        ans = dict(resp.answers_json or {})
+        raw_q1 = ans.get("q1_1_company_name")
+        if raw_q1:
+            cleaned_q1 = clean_company_display_name(str(raw_q1))
+            if cleaned_q1 and cleaned_q1 != raw_q1:
+                ans["q1_1_company_name"] = cleaned_q1
+                resp.answers_json = ans
+                changed += 1
+
+    if changed:
+        db.commit()
+    return changed

@@ -12,7 +12,11 @@ from app.schemas.schemas import (
     DiscoveryRunRequest,
 )
 from app.services.discovery_service import run_discovery_pipeline
-from app.services.master_import_service import classify_source_channel, merge_discovery_sources
+from app.services.master_import_service import (
+    classify_source_channel,
+    clean_company_display_name,
+    merge_discovery_sources,
+)
 from app.services.scoring_service import compute_global_fit_score
 
 router = APIRouter(prefix="/api/discovery", tags=["discovery"])
@@ -148,7 +152,7 @@ def review_candidate(
         target_company.global_fit_score = compute_global_fit_score(target_company)
     else:
         target_company = Company(
-            name=cand.company_name,
+            name=clean_company_display_name(cand.company_name),
             website=cand.website,
             region_sido=cand.region_sido or "미확인",
             primary_category=final_category,

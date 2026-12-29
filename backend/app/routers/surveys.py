@@ -27,6 +27,8 @@ from app.schemas.schemas import (
 )
 from app.services.master_import_service import (
     CATEGORY_NAME_TO_CODE,
+    clean_company_display_name,
+    korean_company_sort_key,
     normalize_company_name,
     parse_region,
 )
@@ -401,9 +403,15 @@ def submit_proxy_response(
 # --- 외부 기업 공개 응답 엔드포인트 (로그인 불필요) ---
 @router.get("/api/public/survey-companies")
 def list_public_company_names(db: Session = Depends(get_db)):
-    """공용 설문조사(/survey)에서 기업명 자동완성·선택을 위한 최소 목록 반환."""
-    rows = db.query(Company.id, Company.name, Company.region_sido).order_by(Company.seq_no.asc(), Company.id.asc()).all()
-    return [{"id": r[0], "name": r[1], "region_sido": r[2]} for r in rows]
+    """공용 설문조사(/survey)에서 기업명 자동완성·선택을 위한 한글(가나다순) 정렬 목록 반환."""
+    rows = db.query(Company.id, Company.name, Company.region_sido).all()
+    items = [
+        {"id": r[0], "name": clean_company_display_name(r[1]), "region_sido": r[2]}
+        for r in rows
+        if clean_company_display_name(r[1])
+    ]
+    items.sort(key=lambda x: korean_company_sort_key(x["name"]))
+    return items
 
 
 @router.post("/api/public/survey-open", response_model=SurveyResponseOut)
@@ -421,9 +429,10 @@ def submit_open_public_survey(
 
     plain_data = _extract_survey_save_data(payload)
     ans = plain_data.get("answers_json") or {}
-    company_name = str(ans.get("q1_1_company_name", "")).strip()
+    company_name = clean_company_display_name(str(ans.get("q1_1_company_name", "")))
     if not company_name:
         raise HTTPException(status_code=400, detail="Q1-1. 기업명은 필수 입력 항목입니다.")
+    ans["q1_1_company_name"] = company_name
 
     # 기존 등록 기업 매칭 (정규화 기업명 비교)
     norm_target = normalize_company_name(company_name)

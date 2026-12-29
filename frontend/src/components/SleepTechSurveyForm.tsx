@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, Gift, Moon, ShieldCheck } from 'lucide-react';
 import {
   FullSurveyAnswers,
@@ -105,6 +105,20 @@ export default function SleepTechSurveyForm({
   }));
   const [err, setErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const sortedCompanySuggestions = useMemo(() => {
+    const rank = (name: string) => {
+      const ch = name.trim().charAt(0);
+      if (ch >= '\uac00' && ch <= '\ud7a3') return 0; // 한글 가나다순 우선
+      if (/[a-zA-Z]/.test(ch)) return 1; // 영문
+      return 2; // 숫자/기타
+    };
+    return [...companySuggestions].sort((a, b) => {
+      const diff = rank(a.name) - rank(b.name);
+      if (diff !== 0) return diff;
+      return a.name.localeCompare(b.name, 'ko-KR', { sensitivity: 'base' });
+    });
+  }, [companySuggestions]);
 
   const setField = <K extends keyof FullSurveyAnswers>(key: K, val: FullSurveyAnswers[K]) => {
     setAns((prev) => ({ ...prev, [key]: val }));
@@ -312,15 +326,16 @@ export default function SleepTechSurveyForm({
                 <label className="font-bold text-slate-800">Q1-1. 기업명 <span className="text-rose-500">*</span></label>
                 <input
                   list="company-name-datalist"
+                  autoComplete="off"
                   readOnly={lockCompanyName}
                   value={ans.q1_1_company_name}
                   onChange={(e) => setField('q1_1_company_name', e.target.value)}
-                  placeholder="예: (주)세라젬"
+                  placeholder="예: 세라젬"
                   className={`w-full mt-1.5 px-3 py-2 border rounded-lg ${lockCompanyName ? 'bg-slate-100 text-slate-600' : ''}`}
                 />
-                {companySuggestions.length > 0 && (
+                {sortedCompanySuggestions.length > 0 && (
                   <datalist id="company-name-datalist">
-                    {companySuggestions.map((c) => (
+                    {sortedCompanySuggestions.map((c) => (
                       <option key={c.id} value={c.name} />
                     ))}
                   </datalist>
