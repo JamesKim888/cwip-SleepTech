@@ -113,8 +113,8 @@ jobs:
             pkill -f "uvicorn app.main:app" || true
             sleep 1
 
-            # 백그라운드 기동 (포트 7000, 추후 .env에서 APP_PORT 변경 시 자동 반영)
-            nohup "$UVICORN_BIN" app.main:app --host 0.0.0.0 --port "$APP_PORT" \
+            # 백그라운드 기동 (Nginx 80/443 리버스 프록시 전용 내부 127.0.0.1 바인드)
+            nohup "$UVICORN_BIN" app.main:app --host 127.0.0.1 --port "$APP_PORT" \
               > ~/cwip-SleepTech/server.log 2>&1 < /dev/null &
             echo $! > ~/cwip-SleepTech/server.pid
 
