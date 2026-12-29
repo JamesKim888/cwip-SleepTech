@@ -495,7 +495,12 @@ def get_analytics_overview(
     review_list = [c for c in companies if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
     excluded_list = [c for c in companies if c.activity_status in ("NON_SLEEPTECH", "INACTIVE")]
     submitted_invs = [i for i in invs if i.status == "SUBMITTED" and i.response is not None]
-    global_candidates = [c for c in active_list if c.global_fit_score >= 65]
+    submitted_company_ids = {i.company_id for i in submitted_invs}
+    # 국제협력·해외실증 유망기업(65점+)은 설문조사 응답 완료 기업 기준으로만 집계
+    global_candidates = [
+        c for c in active_list
+        if c.id in submitted_company_ids and c.global_fit_score >= 65
+    ]
 
     # 모수 검증 퍼널 (과업지시서 + 슬립테크 활동여부 검증 핵심 KPI)
     funnel = [
@@ -513,7 +518,7 @@ def get_analytics_overview(
         {
             "stage": "해외실증·국제협력 유망(65점+)",
             "count": len(global_candidates),
-            "ratio": round(len(global_candidates) / max(1, len(active_list)) * 100, 1) if active_list else 0.0,
+            "ratio": round(len(global_candidates) / max(1, len(submitted_invs)) * 100, 1) if submitted_invs else 0.0,
         },
     ]
 

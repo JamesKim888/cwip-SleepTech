@@ -41,10 +41,11 @@ def generate_analysis_report_docx(db: Session) -> bytes:
     invitations = db.query(SurveyInvitation).all()
     submitted = [i for i in invitations if i.status == "SUBMITTED" and i.response is not None]
 
+    submitted_ids = {i.company_id for i in submitted}
     active_companies = [c for c in companies if c.activity_status == "ACTIVE_SLEEPTECH"]
     excluded_companies = [c for c in companies if c.activity_status in ("NON_SLEEPTECH", "INACTIVE")]
     review_companies = [c for c in companies if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
-    global_top = [c for c in active_companies if c.global_fit_score >= 65][:10]
+    global_top = [c for c in active_companies if c.id in submitted_ids and c.global_fit_score >= 65][:10]
 
     doc = Document()
 

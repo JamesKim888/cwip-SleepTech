@@ -106,18 +106,26 @@ export default function AnalyticsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {top_global_companies.map((c: any, idx: number) => (
-                <tr key={c.id} className="hover:bg-blue-50/40">
-                  <td className="px-4 py-3 font-bold text-brand-700">{idx + 1}</td>
-                  <td className="px-4 py-3 font-bold text-slate-900">{c.name}</td>
-                  <td className="px-4 py-3">{c.primary_category}</td>
-                  <td className="px-4 py-3">{c.region}</td>
-                  <td className="px-4 py-3">{c.business_stage}</td>
-                  <td className="px-4 py-3">특허 {c.patent_count}건 · {c.certifications || '-'}</td>
-                  <td className="px-4 py-3">{c.target_countries || '-'}</td>
-                  <td className="px-4 py-3 text-right font-extrabold text-blue-700">{c.global_fit_score}점</td>
+              {top_global_companies.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                    설문조사 응답이 접수되면 해외실증·국제협력 유망기업(65점+)이 자동 집계됩니다.
+                  </td>
                 </tr>
-              ))}
+              ) : (
+                top_global_companies.map((c: any, idx: number) => (
+                  <tr key={c.id} className="hover:bg-blue-50/40">
+                    <td className="px-4 py-3 font-bold text-brand-700">{idx + 1}</td>
+                    <td className="px-4 py-3 font-bold text-slate-900">{c.name}</td>
+                    <td className="px-4 py-3">{c.primary_category}</td>
+                    <td className="px-4 py-3">{c.region}</td>
+                    <td className="px-4 py-3">{c.business_stage}</td>
+                    <td className="px-4 py-3">특허 {c.patent_count}건 · {c.certifications || '-'}</td>
+                    <td className="px-4 py-3">{c.target_countries || '-'}</td>
+                    <td className="px-4 py-3 text-right font-extrabold text-blue-700">{c.global_fit_score}점</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

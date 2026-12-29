@@ -325,6 +325,10 @@ def test_full_sleeptech_workflow():
         assert reset_res.json()["deleted_responses"] >= 2
         after_reset = client.get("/api/analytics/survey-items", headers=admin_hdr).json()
         assert after_reset["meta"]["total_submitted"] == 0
+        ov_after_reset = client.get("/api/analytics/overview", headers=admin_hdr).json()
+        assert ov_after_reset["kpis"]["global_candidates"] == 0
+        assert ov_after_reset["funnel"][3]["count"] == 0
+        assert ov_after_reset["top_global_companies"] == []
 
         # 11. NTIS HTML 태그 제거 및 비기업(학회) 필터 검증
         from app.services.ntis_service import _clean_org_name, _is_likely_company, _strip_html
@@ -389,3 +393,166 @@ def test_full_sleeptech_workflow():
         assert dart_dummy.founded_year == 1998
         assert dart_dummy.revenue_krw_million == 584000
         assert any(s.get("channel") == "공시(DART)" for s in dart_dummy.discovery_sources)
+
+
+def test_survey_email_automation(monkeypatch):
+    from app.core.config import Settings, get_settings
+    from app.services import email_service
+    from app.routers import surveys as surveys_router
+
+    # 이메일 파싱 및 템플릿 렌더링 단위 검증
+    assert email_service.parse_recipient_emails("marketing@jangsoo.com, prime@jangsoo.com") == [
+        "marketing@jangsoo.com",
+        "prime@jangsoo.com",
+    ]
+    assert email_service.parse_recipient_emails("미확인; invalid@@x, TEST@esgmi.com, test@esgmi.com") == [
+        "TEST@esgmi.com"
+    ]
+
+    subj, plain, html_out = email_service.render_survey_email(
+        subject_template="안내 ({company_name})",
+        body_template="안녕하세요 {company_name} {contact_name}님: {survey_url}",
+        company_name="세라젬",
+        survey_url="http://portal.esgmi.com/s/tok-123",
+        survey_title="슬립테크 설문",
+        contact_name="김담당",
+        from_email="admin@esgmi.com",
+        is_test=True,
+    )
+    assert subj == "[테스트] 안내 (세라젬)"
+    assert "http://portal.esgmi.com/s/tok-123" in plain
+    assert "http://portal.esgmi.com/s/tok-123" in html_out
+    assert "테스트 발송본" in html_out
+
+    # SMTP 설정 목킹 (@esgmi.com 회사 메일)
+    fake_settings = Settings(
+        database_url=os.environ["DATABASE_URL"],
+        public_base_url="http://portal.esgmi.com",
+        smtp_host="smtp.daum.net",
+        smtp_port=465,
+        smtp_user="admin@esgmi.com",
+        smtp_password="fake-app-password",
+        smtp_use_ssl=True,
+        smtp_from_name="ESG경영연구원 슬립테크 조사팀",
+        smtp_from_email="admin@esgmi.com",
+        smtp_send_delay_seconds=0.0,
+    )
+    monkeypatch.setattr(email_service, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(surveys_router, "get_settings", lambda: fake_settings)
+
+    sent_records: list[dict] = []
+    should_fail = {"flag": False}
+
+    def _fake_send_smtp_email(*, to_emails, subject, plain_body, html_body, override_settings=None):
+        if should_fail["flag"]:
+            raise RuntimeError("모의 SMTP 일시 오류")
+        sent_records.append(
+            {
+                "to": list(to_emails),
+                "subject": subject,
+                "plain": plain_body,
+                "html": html_body,
+            }
+        )
+
+    monkeypatch.setattr(email_service, "send_smtp_email", _fake_send_smtp_email)
+    monkeypatch.setattr(surveys_router, "send_smtp_email", _fake_send_smtp_email)
+    monkeypatch.setattr(
+        surveys_router,
+        "verify_smtp_connection",
+        lambda override_settings=None: {"ok": True, "host": "smtp.daum.net", "port": 465, "message": "OK"},
+    )
+
+    with TestClient(app) as client:
+        admin_hdr = _auth_header(client)
+        viewer_hdr = _auth_header(client, "viewer@cwip.or.kr", "viewer1234!")
+        survey_id = client.get("/api/surveys", headers=admin_hdr).json()[0]["id"]
+
+        # 1. 이메일 발송 현황 조회
+        st = client.get(f"/api/surveys/{survey_id}/email-status", headers=admin_hdr)
+        assert st.status_code == 200, st.text
+        st_data = st.json()
+        assert st_data["smtp"]["configured"] is True
+        assert st_data["smtp"]["host"] == "smtp.daum.net"
+        assert st_data["summary"]["with_email"] >= 200
+
+        # 2. SMTP 연결 확인 & VIEWER 권한 차단
+        assert client.post(f"/api/surveys/{survey_id}/emails/verify-smtp", headers=admin_hdr).status_code == 200
+        assert client.post(f"/api/surveys/{survey_id}/emails/verify-smtp", headers=viewer_hdr).status_code == 403
+
+        # 3. 테스트 1건 발송
+        test_res = client.post(
+            f"/api/surveys/{survey_id}/emails/test",
+            json={"to_email": "admin@esgmi.com"},
+            headers=admin_hdr,
+        )
+        assert test_res.status_code == 200, test_res.text
+        assert len(sent_records) == 1
+        assert sent_records[0]["to"] == ["admin@esgmi.com"]
+        assert sent_records[0]["subject"].startswith("[테스트]")
+
+        # 4. 선택 기업 발송 (장수산업 복수 이메일 포함 2개사)
+        invs = client.get(f"/api/surveys/{survey_id}/invitations", headers=admin_hdr).json()
+        with_mail = [i for i in invs if i["has_valid_email"]]
+        multi_inv = next((i for i in with_mail if "," in i["company_email"]), with_mail[0])
+        second_inv = next(i for i in with_mail if i["id"] != multi_inv["id"])
+
+        sel_res = client.post(
+            f"/api/surveys/{survey_id}/emails/send",
+            json={
+                "mode": "SELECTED",
+                "invitation_ids": [multi_inv["id"], second_inv["id"]],
+                "run_async": False,
+            },
+            headers=admin_hdr,
+        )
+        assert sel_res.status_code == 200, sel_res.text
+        assert sel_res.json()["job"]["sent"] == 2
+        assert sel_res.json()["job"]["failed"] == 0
+
+        # 5. 미응답 리마인드 발송 -> 방금 발송한 2개사가 대상이 되어 send_count=2로 증가
+        rem_res = client.post(
+            f"/api/surveys/{survey_id}/emails/send",
+            json={"mode": "REMIND", "run_async": False},
+            headers=admin_hdr,
+        )
+        assert rem_res.status_code == 200, rem_res.text
+        assert rem_res.json()["job"]["sent"] == 2
+
+        invs_after = client.get(f"/api/surveys/{survey_id}/invitations", headers=admin_hdr).json()
+        updated_multi = next(i for i in invs_after if i["id"] == multi_inv["id"])
+        assert updated_multi["email_status"] == "SENT"
+        assert updated_multi["email_send_count"] == 2
+        assert updated_multi["last_sent_at"] is not None
+
+        # 6. 실패 처리 및 RETRY_FAILED 복구 검증
+        third_inv = next(i for i in with_mail if i["id"] not in (multi_inv["id"], second_inv["id"]))
+        should_fail["flag"] = True
+        fail_res = client.post(
+            f"/api/surveys/{survey_id}/emails/send",
+            json={"mode": "SELECTED", "invitation_ids": [third_inv["id"]], "run_async": False},
+            headers=admin_hdr,
+        )
+        assert fail_res.status_code == 200
+        assert fail_res.json()["job"]["failed"] == 1
+
+        should_fail["flag"] = False
+        retry_res = client.post(
+            f"/api/surveys/{survey_id}/emails/send",
+            json={"mode": "RETRY_FAILED", "run_async": False},
+            headers=admin_hdr,
+        )
+        assert retry_res.status_code == 200, retry_res.text
+        assert retry_res.json()["job"]["sent"] == 1
+
+        # 7. 발송 이력 조회 & VIEWER 이메일 마스킹 검증
+        admin_logs = client.get(f"/api/surveys/{survey_id}/emails/logs", headers=admin_hdr)
+        assert admin_logs.status_code == 200
+        types_seen = {lg["dispatch_type"] for lg in admin_logs.json()}
+        assert {"TEST", "SELECTED", "REMIND", "RETRY"}.issubset(types_seen)
+
+        viewer_logs = client.get(f"/api/surveys/{survey_id}/emails/logs", headers=viewer_hdr)
+        assert viewer_logs.status_code == 200
+        assert all("*" in lg["recipient_email"] for lg in viewer_logs.json() if lg["recipient_email"])
+
+    get_settings.cache_clear()

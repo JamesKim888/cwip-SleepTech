@@ -348,7 +348,9 @@ export default function CompanyDetailPage() {
             </div>
             <div className="text-right px-3 py-2 rounded-lg bg-blue-50 border border-blue-200">
               <div className="text-[11px] text-blue-600">해외실증 적합도</div>
-              <div className="text-lg font-extrabold text-blue-700">{company.global_fit_score}점</div>
+              <div className="text-lg font-extrabold text-blue-700">
+                {surv?.status === 'SUBMITTED' ? `${company.global_fit_score}점` : '설문 전'}
+              </div>
             </div>
           </div>
         </div>
