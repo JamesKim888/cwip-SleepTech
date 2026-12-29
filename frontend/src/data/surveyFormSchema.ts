@@ -156,14 +156,13 @@ export const Q15_GLOBAL_DEMANDS = [
   '기술협력 (공동 R&D 등)',
   '판로개척 (마케팅·전시회·수출)',
   '해외 인증·인허가 취득',
-  '기타',
   '해당 없음',
 ];
 
 export const Q16_PROGRAM_INTEREST = [
-  '1_적극참여희망',
-  '2_조건부검토',
-  '3_참여의향낮음',
+  '1 적극참여희망',
+  '2 조건부검토',
+  '3 참여의향낮음',
 ];
 
 export const Q17_PREFERRED_PROGRAMS = [
@@ -173,7 +172,6 @@ export const Q17_PREFERRED_PROGRAMS = [
   'AI 고도화 및 수면 데이터 활용 기술협력 지원',
   '해외 바이어·파트너 매칭 및 글로벌 전시회 참가',
   '시제품 제작·고도화 및 사업화 자금 지원',
-  '기타',
 ];
 
 export const Q18_COLLAB_DEMAND = [

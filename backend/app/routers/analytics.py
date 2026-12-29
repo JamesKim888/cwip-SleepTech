@@ -74,9 +74,14 @@ Q14_REGIONS = [
 ]
 Q15_DEMANDS = [
     "해외 파트너 발굴", "현지 실증 (PoC)", "기술협력 (공동 R&D 등)",
-    "판로개척 (마케팅·전시회·수출)", "해외 인증·인허가 취득", "기타", "해당 없음",
+    "판로개척 (마케팅·전시회·수출)", "해외 인증·인허가 취득", "해당 없음",
 ]
-Q16_INTEREST = ["1_적극참여희망", "2_조건부검토", "3_참여의향낮음"]
+Q16_INTEREST = ["1 적극참여희망", "2 조건부검토", "3 참여의향낮음"]
+Q16_LEGACY_NORMALIZE = {
+    "1_적극참여희망": "1 적극참여희망",
+    "2_조건부검토": "2 조건부검토",
+    "3_참여의향낮음": "3 참여의향낮음",
+}
 Q17_PROGRAMS = [
     "해외 현지 실증(PoC) 및 테스트베드 지원",
     "서울대학교병원·삼성병원 등 국내외 병원 연계 임상·검증",
@@ -84,7 +89,6 @@ Q17_PROGRAMS = [
     "AI 고도화 및 수면 데이터 활용 기술협력 지원",
     "해외 바이어·파트너 매칭 및 글로벌 전시회 참가",
     "시제품 제작·고도화 및 사업화 자금 지원",
-    "기타",
 ]
 Q18_COLLAB = [
     "적극 희망 (임상·시험·AI 공동 R&D 등)",
@@ -135,8 +139,10 @@ def compute_survey_item_analytics(
         if not a.get("q7_stage"):
             a["q7_stage"] = STAGE_LABELS.get(r.confirmed_stage, r.confirmed_stage or "")
         if not a.get("q16_program_interest"):
-            rev_int = {"HIGH": "1_적극참여희망", "MEDIUM": "2_조건부검토", "LOW": "3_참여의향낮음"}
+            rev_int = {"HIGH": "1 적극참여희망", "MEDIUM": "2 조건부검토", "LOW": "3 참여의향낮음"}
             a["q16_program_interest"] = rev_int.get(r.program_interest, r.program_interest or "")
+        else:
+            a["q16_program_interest"] = Q16_LEGACY_NORMALIZE.get(a["q16_program_interest"], a["q16_program_interest"])
         return a
 
     # 필터 적용
@@ -370,7 +376,7 @@ def compute_survey_item_analytics(
     top_q10 = c_q10.most_common(2)
     top_q14_2 = sorted(q14_compare, key=lambda x: x["planned_count"], reverse=True)[:3]
     top_q17 = c_q17.most_common(2)
-    high_int_cnt = c_q16.get("1_적극참여희망", 0)
+    high_int_cnt = c_q16.get("1 적극참여희망", 0)
     collab_high_cnt = c_q18.get("적극 희망 (임상·시험·AI 공동 R&D 등)", 0)
 
     draft_part1 = (

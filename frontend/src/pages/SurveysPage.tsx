@@ -184,9 +184,9 @@ export default function SurveysPage() {
           className="px-3 py-1.5 border rounded-lg bg-white"
         >
           <option value="">Q16 참여의향 전체</option>
-          <option value="HIGH">1_적극참여희망 (HIGH)</option>
-          <option value="MEDIUM">2_조건부검토 (MEDIUM)</option>
-          <option value="LOW">3_참여의향낮음 (LOW)</option>
+          <option value="HIGH">1 적극참여희망 (HIGH)</option>
+          <option value="MEDIUM">2 조건부검토 (MEDIUM)</option>
+          <option value="LOW">3 참여의향낮음 (LOW)</option>
         </select>
       </div>
 

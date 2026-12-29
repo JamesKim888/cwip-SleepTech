@@ -373,7 +373,7 @@ export default function SurveyAnalysisPage() {
   const topQ10 = [...part3.q10_urgent_pains].sort((a, b) => b.count - a.count)[0];
   const topQ14Planned = [...part4.q14_regions_compare].sort((a, b) => b.planned_count - a.planned_count)[0];
   const topQ17 = [...part4.q17_preferred_programs].sort((a, b) => b.count - a.count)[0];
-  const highInterest = part4.q16_program_interest.find((x) => x.label === '1_적극참여희망');
+  const highInterest = part4.q16_program_interest.find((x) => x.label === '1 적극참여희망');
 
   return (
     <div className="space-y-5">

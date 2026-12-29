@@ -24,12 +24,21 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
         <div className="flex items-center justify-between border-b pb-2.5">
           <h2 className="text-sm font-bold text-brand-800 flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            PART 1. 기업 일반현황 및 응답자 정보 (Q1~Q3)
+            PART 1. 응답자 정보 및 기업 일반현황 (Q3 · Q1~Q2)
           </h2>
           <span className="text-[11px] text-slate-500">
             응답채널: <strong>{response.submitted_channel === 'ONLINE' ? '온라인 직접 응답' : '연구원 대리입력'}</strong> ·{' '}
             {response.submitted_at ? new Date(response.submitted_at).toLocaleString('ko-KR') : ''}
           </span>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 p-3 rounded-lg bg-blue-50/40 border border-blue-100">
+          <div><span className="text-slate-500">Q3-1. 응답자 성함:</span> <strong>{a.q3_1_name || response.respondent_name || '-'}</strong></div>
+          <div><span className="text-slate-500">Q3-2. 직위:</span> <strong>{a.q3_2_position || response.respondent_position || '-'}</strong></div>
+          <div><span className="text-slate-500">Q3-4. 회사 전화번호:</span> <strong>{a.q3_4_company_phone || response.respondent_phone || '-'}</strong></div>
+          <div><span className="text-slate-500">Q3-5. 휴대폰(사은품용):</span> <strong>{a.q3_5_mobile || '-'}</strong></div>
+          <div><span className="text-slate-500">Q3-6. 이메일:</span> <strong>{a.q3_6_email || response.respondent_email || '-'}</strong></div>
+          <div><span className="text-slate-500">Q3-3. 부서:</span> <strong>{deptLabel}</strong></div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -62,15 +71,6 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
               ))}
             </div>
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 pt-1">
-          <div><span className="text-slate-500">Q3-1. 응답자 성함:</span> <strong>{a.q3_1_name || response.respondent_name || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-2. 직위:</span> <strong>{a.q3_2_position || response.respondent_position || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-3. 부서:</span> <strong>{deptLabel}</strong></div>
-          <div><span className="text-slate-500">Q3-4. 회사 전화번호:</span> <strong>{a.q3_4_company_phone || response.respondent_phone || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-5. 휴대폰(사은품용):</span> <strong>{a.q3_5_mobile || '-'}</strong></div>
-          <div><span className="text-slate-500">Q3-6. 이메일:</span> <strong>{a.q3_6_email || response.respondent_email || '-'}</strong></div>
         </div>
       </section>
 

@@ -482,16 +482,28 @@ def cleanup_existing_company_names(db: Session) -> int:
             comp.name = cleaned
             changed += 1
 
-    # 설문 응답 answers_json 내 q1_1_company_name도 함께 정리
+    # 설문 응답 answers_json 내 q1_1_company_name 및 Q16 레거시 언더바 표기 함께 정리
+    q16_migrate = {
+        "1_적극참여희망": "1 적극참여희망",
+        "2_조건부검토": "2 조건부검토",
+        "3_참여의향낮음": "3 참여의향낮음",
+    }
     for resp in db.query(SurveyResponse).all():
         ans = dict(resp.answers_json or {})
+        dirty = False
         raw_q1 = ans.get("q1_1_company_name")
         if raw_q1:
             cleaned_q1 = clean_company_display_name(str(raw_q1))
             if cleaned_q1 and cleaned_q1 != raw_q1:
                 ans["q1_1_company_name"] = cleaned_q1
-                resp.answers_json = ans
-                changed += 1
+                dirty = True
+        raw_q16 = ans.get("q16_program_interest")
+        if raw_q16 in q16_migrate:
+            ans["q16_program_interest"] = q16_migrate[raw_q16]
+            dirty = True
+        if dirty:
+            resp.answers_json = ans
+            changed += 1
 
     if changed:
         db.commit()
