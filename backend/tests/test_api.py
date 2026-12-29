@@ -332,3 +332,25 @@ def test_full_sleeptech_workflow():
         assert _is_likely_company('대한<span class="search_word">수면</span>의학회') is False
         assert _is_likely_company('대한<span class="search_word">수면</span>학회') is False
         assert _is_likely_company('(주)<span class="search_word">수면</span>과 건강') is True
+
+        # 12. 데이터 품질 점검 & 국세청 사업자 상태조회 로직 검증
+        qsum = client.get("/api/companies/quality-summary", headers=admin_hdr)
+        assert qsum.status_code == 200
+        assert qsum.json()["total"] >= 270
+
+        missing_email = client.get("/api/companies?missing_field=email", headers=admin_hdr)
+        assert missing_email.status_code == 200
+
+        from app.services.nts_service import apply_nts_status_to_company, normalize_brn_digits
+        from app.models.entities import Company as CompanyModel
+
+        assert normalize_brn_digits("116-81-11757") == "1168111757"
+        assert normalize_brn_digits("미확인") == ""
+        dummy_c = CompanyModel(name="테스트폐업사", business_reg_no="123-45-67890", evidence_checklist={})
+        cat_closed = apply_nts_status_to_company(
+            dummy_c,
+            {"b_no": "1234567890", "b_stt": "폐업자", "b_stt_cd": "03", "tax_type": "", "end_dt": "20250630", "status_category": "CLOSED"},
+        )
+        assert cat_closed == "CLOSED"
+        assert dummy_c.activity_status == "INACTIVE"
+        assert "2025-06-30" in dummy_c.exclusion_reason

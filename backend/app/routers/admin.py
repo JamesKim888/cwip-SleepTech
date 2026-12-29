@@ -276,6 +276,8 @@ def get_system_config(_: User = Depends(get_current_user)):
             "kipris_status": "실시간 연동 활성 (KIPRIS Plus REST API)" if settings.kipris_api_key else "미설정",
             "ntis_configured": bool(settings.ntis_api_key),
             "ntis_status": "실시간 연동 활성 (NTIS Open API)" if settings.ntis_api_key else "발급 대기 중 (키 입력 시 자동 활성화)",
+            "nts_businessman_configured": bool(settings.nts_businessman_api_key),
+            "nts_businessman_status": "실시간 연동 활성 (국세청 사업자 상태조회)" if settings.nts_businessman_api_key else "미설정",
             "fallback_engine": "local_domain_engine (활성)",
             "kms_explicit_configured": is_kms_explicitly_configured(),
             "telegram_alert_configured": is_telegram_configured(),

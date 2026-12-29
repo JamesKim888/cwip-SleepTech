@@ -7,8 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.models.entities import Company, SurveyInvitation
 from app.core.security_guard import decrypt_answers_dict, decrypt_pii
-from app.services.master_import_service import clean_company_display_name
-from app.services.master_import_service import import_master_rows
+from app.services.master_import_service import (
+    clean_company_display_name,
+    import_master_rows,
+    normalize_company_name,
+)
 from app.services.scoring_service import (
     ACTIVITY_LABELS,
     CATEGORY_LABELS,
@@ -73,7 +76,7 @@ def generate_import_template() -> bytes:
     return buf.getvalue()
 
 
-def import_companies_from_excel(db: Session, file_bytes: bytes) -> dict[str, Any]:
+def import_companies_from_excel(db: Session, file_bytes: bytes, update_existing: bool = True) -> dict[str, Any]:
     wb = load_workbook(filename=BytesIO(file_bytes), data_only=True)
 
     # 첨부 '통합' 시트 양식(5행 헤더, A~M열) 자동 감지 -> 중복 통합 + 발굴처별 기록
@@ -88,6 +91,7 @@ def import_companies_from_excel(db: Session, file_bytes: bytes) -> dict[str, Any
         res = import_master_rows(db, parsed_rows, actor_name="통합시트 엑셀 업로드")
         return {
             "created": res["created"],
+            "updated": res["merged_duplicates"],
             "skipped_duplicates": res["merged_duplicates"],
             "merged_duplicates": res["merged_duplicates"],
             "merged_details": res["merged_details"],
@@ -97,23 +101,26 @@ def import_companies_from_excel(db: Session, file_bytes: bytes) -> dict[str, Any
     ws = wb.active
     rows = list(ws.iter_rows(values_only=True))
     if len(rows) < 2:
-        return {"created": 0, "skipped_duplicates": 0, "errors": ["데이터 행이 없습니다."]}
+        return {"created": 0, "updated": 0, "skipped_duplicates": 0, "errors": ["데이터 행이 없습니다."]}
 
     created = 0
+    updated = 0
     skipped = 0
     errors: list[str] = []
 
-    existing_names = {c.name.strip() for c in db.query(Company.name).all()}
-    existing_brn = {c.business_reg_no.strip() for c in db.query(Company.business_reg_no).all() if c.business_reg_no}
+    all_existing = db.query(Company).all()
+    by_norm_name: dict[str, Company] = {normalize_company_name(c.name): c for c in all_existing}
+    by_brn: dict[str, Company] = {c.business_reg_no.strip(): c for c in all_existing if c.business_reg_no}
 
     for idx, row in enumerate(rows[1:], start=2):
-        name = str(row[0] or "").strip() if len(row) > 0 else ""
+        raw_name = str(row[0] or "").strip() if len(row) > 0 else ""
+        name = clean_company_display_name(raw_name)
         if not name:
             continue
         brn = str(row[1] or "").strip() if len(row) > 1 and row[1] else None
-        if name in existing_names or (brn and brn in existing_brn):
-            skipped += 1
-            continue
+        norm_key = normalize_company_name(name)
+        existing_comp = (by_brn.get(brn) if brn else None) or by_norm_name.get(norm_key)
+
         try:
             def _int_or_none(val):
                 if val is None or str(val).strip() == "":
@@ -123,9 +130,49 @@ def import_companies_from_excel(db: Session, file_bytes: bytes) -> dict[str, Any
             def _str(i, default=""):
                 return str(row[i]).strip() if len(row) > i and row[i] is not None else default
 
+            if existing_comp is not None:
+                if not update_existing:
+                    skipped += 1
+                    continue
+                if brn and not existing_comp.business_reg_no:
+                    existing_comp.business_reg_no = brn
+                    by_brn[brn] = existing_comp
+                for attr, col_i in [
+                    ("ceo_name", 2),
+                    ("region_sido", 3),
+                    ("region_sigungu", 4),
+                    ("company_size", 6),
+                    ("website", 9),
+                    ("contact_name", 10),
+                    ("contact_email", 11),
+                    ("contact_phone", 12),
+                    ("primary_category", 13),
+                    ("related_industries", 14),
+                    ("core_tech", 15),
+                    ("main_products", 16),
+                    ("business_stage", 17),
+                    ("certifications", 19),
+                    ("target_countries", 21),
+                    ("international_interest", 22),
+                ]:
+                    val = _str(col_i)
+                    if val:
+                        setattr(existing_comp, attr, val)
+                        if attr == "contact_email" and not existing_comp.company_email:
+                            existing_comp.company_email = val
+                        if attr == "contact_phone" and not existing_comp.company_phone:
+                            existing_comp.company_phone = val
+                for int_attr, col_i in [("founded_year", 5), ("employee_count", 7), ("revenue_krw_million", 8), ("patent_count", 18)]:
+                    ival = _int_or_none(row[col_i]) if len(row) > col_i else None
+                    if ival is not None:
+                        setattr(existing_comp, int_attr, ival)
+                existing_comp.global_fit_score = compute_global_fit_score(existing_comp)
+                updated += 1
+                continue
+
             has_global = _str(20, "N").upper() in ("Y", "YES", "TRUE", "1", "있음")
             comp = Company(
-                name=clean_company_display_name(name),
+                name=name,
                 business_reg_no=brn,
                 ceo_name=_str(2),
                 region_sido=_str(3),
@@ -135,6 +182,8 @@ def import_companies_from_excel(db: Session, file_bytes: bytes) -> dict[str, Any
                 employee_count=_int_or_none(row[7]) if len(row) > 7 else None,
                 revenue_krw_million=_int_or_none(row[8]) if len(row) > 8 else None,
                 website=_str(9),
+                company_email=_str(11),
+                company_phone=_str(12),
                 contact_name=_str(10),
                 contact_email=_str(11),
                 contact_phone=_str(12),
@@ -154,15 +203,15 @@ def import_companies_from_excel(db: Session, file_bytes: bytes) -> dict[str, Any
             )
             comp.global_fit_score = compute_global_fit_score(comp)
             db.add(comp)
-            existing_names.add(name)
+            by_norm_name[norm_key] = comp
             if brn:
-                existing_brn.add(brn)
+                by_brn[brn] = comp
             created += 1
         except Exception as exc:
             errors.append(f"{idx}행({name}): {exc}")
 
     db.commit()
-    return {"created": created, "skipped_duplicates": skipped, "errors": errors}
+    return {"created": created, "updated": updated, "skipped_duplicates": skipped, "errors": errors}
 
 
 def export_deliverable_excel(db: Session) -> bytes:

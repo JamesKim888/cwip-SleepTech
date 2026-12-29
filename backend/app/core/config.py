@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.0-flash"
     kipris_api_key: str = ""
     ntis_api_key: str = ""
+    nts_businessman_api_key: str = ""
 
     @property
     def cors_origins(self) -> list[str]:

@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ClipboardCheck,
   Download,
   FileText,
+  Loader2,
   Plus,
+  RefreshCw,
   Search,
+  ShieldCheck,
   Upload,
   X,
 } from 'lucide-react';
@@ -30,10 +35,23 @@ export default function CompaniesPage() {
   const [sourceChannel, setSourceChannel] = useState('');
   const [activityStatus, setActivityStatus] = useState('');
   const [surveyStatus, setSurveyStatus] = useState('');
+  const [missingField, setMissingField] = useState('');
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
   const [notice, setNotice] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 데이터 품질 점검 & 일괄 최신화 상태
+  const [quality, setQuality] = useState<any>(null);
+  const [showEnrich, setShowEnrich] = useState(false);
+  const [enrichScope, setEnrichScope] = useState<'ALL' | 'NEEDS_REVIEW'>('ALL');
+  const [optNts, setOptNts] = useState(true);
+  const [optHomepage, setOptHomepage] = useState(false);
+  const [optKipris, setOptKipris] = useState(false);
+  const [optNtis, setOptNtis] = useState(false);
+  const [optAi, setOptAi] = useState(false);
+  const [enrichJob, setEnrichJob] = useState<any>(null);
+  const [enrichStarting, setEnrichStarting] = useState(false);
 
   const [newComp, setNewComp] = useState({
     name: '',
@@ -52,6 +70,15 @@ export default function CompaniesPage() {
     data_source: '수기등록',
   });
 
+  const loadQuality = async () => {
+    try {
+      const res = await api.get('/api/companies/quality-summary');
+      setQuality(res.data);
+    } catch {
+      // ignore
+    }
+  };
+
   const loadCompanies = async () => {
     setLoading(true);
     try {
@@ -62,6 +89,7 @@ export default function CompaniesPage() {
           source_channel: sourceChannel,
           activity_status: activityStatus,
           survey_status: surveyStatus,
+          missing_field: missingField,
         },
       });
       setCompanies(res.data);
@@ -73,7 +101,61 @@ export default function CompaniesPage() {
 
   useEffect(() => {
     loadCompanies();
-  }, [category, sourceChannel, activityStatus, surveyStatus]);
+  }, [category, sourceChannel, activityStatus, surveyStatus, missingField]);
+
+  useEffect(() => {
+    loadQuality();
+    api
+      .get('/api/companies/batch-enrich/latest')
+      .then((res) => {
+        if (res.data && res.data.status && res.data.status !== 'IDLE') {
+          setEnrichJob(res.data);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // 일괄 최신화 작업 진행률 실시간 폴링
+  useEffect(() => {
+    if (!enrichJob || enrichJob.status !== 'RUNNING') return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.get(`/api/companies/batch-enrich/${enrichJob.job_id}`);
+        setEnrichJob(res.data);
+        if (res.data.status !== 'RUNNING') {
+          clearInterval(timer);
+          await Promise.all([loadCompanies(), loadQuality()]);
+        }
+      } catch {
+        clearInterval(timer);
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [enrichJob?.job_id, enrichJob?.status]);
+
+  const handleStartBatchEnrich = async () => {
+    if (!optNts && !optHomepage && !optKipris && !optNtis && !optAi) {
+      setNotice('최신화할 항목을 1개 이상 선택해 주세요.');
+      return;
+    }
+    setEnrichStarting(true);
+    try {
+      const res = await api.post('/api/companies/batch-enrich', {
+        scope: enrichScope,
+        run_nts_status: optNts,
+        run_homepage: optHomepage,
+        run_kipris: optKipris,
+        run_ntis: optNtis,
+        run_ai: optAi,
+      });
+      setEnrichJob(res.data);
+      setShowEnrich(true);
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '일괄 최신화 실행 중 오류가 발생했습니다.');
+    } finally {
+      setEnrichStarting(false);
+    }
+  };
 
   const totalPages = Math.max(1, Math.ceil(companies.length / PAGE_SIZE));
   const pagedCompanies = useMemo(
@@ -97,11 +179,11 @@ export default function CompaniesPage() {
     if (!file) return;
     const form = new FormData();
     form.append('file', file);
-    const res = await api.post('/api/companies/excel/import', form);
+    const res = await api.post('/api/companies/excel/import?update_existing=true', form);
     setNotice(
-      `엑셀 반영 완료: 신규 ${res.data.created}건 등록, 중복 통합 ${res.data.merged_duplicates ?? res.data.skipped_duplicates}건`
+      `엑셀 최신화 완료: 신규 ${res.data.created}건 등록, 기존 기업 보강 ${res.data.updated ?? res.data.merged_duplicates ?? 0}건`
     );
-    await loadCompanies();
+    await Promise.all([loadCompanies(), loadQuality()]);
     if (fileRef.current) fileRef.current.value = '';
   };
 
@@ -128,21 +210,30 @@ export default function CompaniesPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button
+            onClick={() => setShowEnrich((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap shadow-sm"
+          >
+            <RefreshCw className={`w-4 h-4 ${enrichJob?.status === 'RUNNING' ? 'animate-spin' : ''}`} />
+            {enrichJob?.status === 'RUNNING'
+              ? `DB 최신화 진행 중 (${enrichJob.processed}/${enrichJob.total})`
+              : 'DB 일괄 최신화 (국세청·특허·R&D)'}
+          </button>
+          <button
             onClick={() => downloadFile('/api/companies/excel/template', 'sleeptech_company_template.xlsx')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
           >
             <Download className="w-4 h-4" /> 엑셀 양식
           </button>
           <button
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
           >
-            <Upload className="w-4 h-4" /> 통합 엑셀 업로드(중복통합)
+            <Upload className="w-4 h-4" /> 엑셀 보강·업로드(업서트)
           </button>
           <input ref={fileRef} type="file" accept=".xlsx" onChange={handleExcelImport} className="hidden" />
           <button
             onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold whitespace-nowrap"
           >
             <Plus className="w-4 h-4" /> 기업 직접 등록
           </button>
@@ -153,6 +244,197 @@ export default function CompaniesPage() {
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex justify-between">
           <span>{notice}</span>
           <button onClick={() => setNotice('')}><X className="w-4 h-4" /></button>
+        </div>
+      )}
+
+      {/* 최종 기업 DB 일괄 최신화 패널 */}
+      {showEnrich && (
+        <div className="bg-white rounded-xl border border-emerald-200 shadow-sm p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2 font-bold text-sm text-emerald-900">
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+              최종 기업 DB 일괄 최신화 (국세청 휴·폐업 · 홈페이지 · KIPRIS 특허 · NTIS R&D · AI 재분석)
+            </div>
+            <button onClick={() => setShowEnrich(false)} className="text-slate-400 hover:text-slate-700">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-700">대상 범위:</span>
+              <select
+                value={enrichScope}
+                onChange={(e) => setEnrichScope(e.target.value as any)}
+                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="ALL">전체 기업 ({quality?.total ?? companies.length}개사)</option>
+                <option value="NEEDS_REVIEW">추가 확인·미검증 기업만 ({quality?.needs_review ?? 0}개사)</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 cursor-pointer">
+                <input type="checkbox" checked={optNts} onChange={(e) => setOptNts(e.target.checked)} className="accent-emerald-600" />
+                국세청 휴·폐업 조회 (초고속·2~3초)
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={optHomepage} onChange={(e) => setOptHomepage(e.target.checked)} className="accent-blue-600" />
+                홈페이지 생존확인
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={optKipris} onChange={(e) => setOptKipris(e.target.checked)} className="accent-blue-600" />
+                KIPRIS 특허 최신화
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={optNtis} onChange={(e) => setOptNtis(e.target.checked)} className="accent-blue-600" />
+                NTIS 국가R&D 최신화
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={optAi} onChange={(e) => setOptAi(e.target.checked)} className="accent-blue-600" />
+                AI 적합도 재분석
+              </label>
+            </div>
+
+            <button
+              type="button"
+              disabled={enrichStarting || enrichJob?.status === 'RUNNING'}
+              onClick={handleStartBatchEnrich}
+              className="ml-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50 whitespace-nowrap"
+            >
+              {enrichJob?.status === 'RUNNING' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              {enrichJob?.status === 'RUNNING' ? '최신화 진행 중...' : '일괄 최신화 실행'}
+            </button>
+          </div>
+
+          {enrichJob && enrichJob.status !== 'IDLE' && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-slate-800">
+                  {enrichJob.status === 'RUNNING' ? (
+                    <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
+                  ) : enrichJob.status === 'COMPLETED' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-rose-600" />
+                  )}
+                  <span>
+                    {enrichJob.status === 'RUNNING'
+                      ? `진행 중: ${enrichJob.current_company} (${enrichJob.processed} / ${enrichJob.total}개사)`
+                      : enrichJob.status === 'COMPLETED'
+                      ? `최신화 완료 (${enrichJob.processed} / ${enrichJob.total}개사)`
+                      : `오류 발생: ${enrichJob.error}`}
+                  </span>
+                </div>
+                <span className="font-mono font-bold text-blue-700">
+                  {enrichJob.total > 0 ? Math.round((enrichJob.processed / enrichJob.total) * 100) : 0}%
+                </span>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600 transition-all duration-300"
+                  style={{
+                    width: `${enrichJob.total > 0 ? Math.round((enrichJob.processed / enrichJob.total) * 100) : 0}%`,
+                  }}
+                />
+              </div>
+
+              {enrichJob.error && (
+                <div className="text-rose-700 font-semibold">{enrichJob.error}</div>
+              )}
+
+              <div className="flex flex-wrap gap-2 text-[11px]">
+                {enrichJob.stats?.nts_checked > 0 && (
+                  <>
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
+                      국세청 계속사업자 {enrichJob.stats.nts_active}개사
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                      휴업 {enrichJob.stats.nts_suspended}건
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold">
+                      폐업 {enrichJob.stats.nts_closed}건
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-semibold">
+                      미등록 {enrichJob.stats.nts_unregistered}건 · 사업자번호 미보유 {enrichJob.stats.nts_skipped_no_brn}건
+                    </span>
+                  </>
+                )}
+                {(enrichJob.stats?.homepage_ok > 0 || enrichJob.stats?.homepage_fail > 0) && (
+                  <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">
+                    홈페이지 정상 {enrichJob.stats.homepage_ok} / 접속실패 {enrichJob.stats.homepage_fail}
+                  </span>
+                )}
+                {enrichJob.stats?.kipris_updated > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">
+                    KIPRIS 특허 갱신 {enrichJob.stats.kipris_updated}건
+                  </span>
+                )}
+                {enrichJob.stats?.ntis_updated > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">
+                    NTIS R&D 갱신 {enrichJob.stats.ntis_updated}건
+                  </span>
+                )}
+                {enrichJob.stats?.ai_updated > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold">
+                    AI 재분석 {enrichJob.stats.ai_updated}건
+                  </span>
+                )}
+              </div>
+
+              {enrichJob.flagged && enrichJob.flagged.length > 0 && (
+                <div className="pt-2 border-t border-slate-200 space-y-1">
+                  <div className="font-bold text-rose-700">
+                    이상 감지 기업 ({enrichJob.flagged.length}건 — 클릭 시 세부정보로 이동)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                    {enrichJob.flagged.map((f: any, i: number) => (
+                      <Link
+                        key={`${f.company_id}-${i}`}
+                        to={`/companies/${f.company_id}`}
+                        className="px-2 py-1 rounded bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100 text-[11px] font-medium"
+                      >
+                        <strong>{f.company_name}</strong> · {f.issue}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 데이터 품질·결측 점검 퀵 필터 바 */}
+      {quality && (
+        <div className="bg-white px-4 py-3 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-bold text-slate-700 mr-1 whitespace-nowrap">데이터 품질 점검:</span>
+          {[
+            { k: '', l: `전체 (${quality.total})` },
+            { k: 'brn', l: `사업자번호 누락 (${quality.missing_brn})` },
+            { k: 'email', l: `이메일 누락 (${quality.missing_email})` },
+            { k: 'phone', l: `전화번호 누락 (${quality.missing_phone})` },
+            { k: 'website', l: `홈페이지 누락 (${quality.missing_website})` },
+            { k: 'needs_review', l: `추가 확인 필요 (${quality.needs_review})` },
+            { k: 'inactive', l: `휴·폐업/제외 (${quality.inactive})` },
+          ].map((item) => (
+            <button
+              key={item.k}
+              onClick={() => setMissingField(item.k)}
+              className={`px-2.5 py-1 rounded-full border font-semibold whitespace-nowrap transition-colors ${
+                missingField === item.k
+                  ? 'bg-amber-600 border-amber-600 text-white'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50'
+              }`}
+            >
+              {item.l}
+            </button>
+          ))}
         </div>
       )}
 

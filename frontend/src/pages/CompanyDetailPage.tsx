@@ -141,6 +141,19 @@ export default function CompanyDetailPage() {
     setNotice('슬립테크 기업활동 여부 검증이 확정 저장되었습니다.');
   };
 
+  const handleNtsStatusVerify = async () => {
+    try {
+      const res = await api.post(`/api/companies/${id}/nts-status`);
+      syncState(res.data.company);
+      const st = res.data.nts_status;
+      setNotice(
+        `[국세청 상태조회 완료] ${st.b_stt || '미등록'} ${st.tax_type ? `(${st.tax_type})` : ''} ${st.end_dt ? `· 일자 ${st.end_dt}` : ''}`
+      );
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '국세청 상태조회 중 오류가 발생했습니다.');
+    }
+  };
+
   const handleKiprisVerify = async () => {
     try {
       const res = await api.post(`/api/companies/${id}/kipris-verify`);
@@ -526,20 +539,27 @@ export default function CompanyDetailPage() {
               특허 실적: <strong>{company.patent_count}건</strong>
               {company.patent_highlights && <div className="text-[11px] text-slate-500 mt-1">{company.patent_highlights}</div>}
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleNtsStatusVerify}
+                className="py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold whitespace-nowrap"
+              >
+                국세청 휴·폐업 조회
+              </button>
               <button
                 type="button"
                 onClick={handleKiprisVerify}
                 className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap"
               >
-                KIPRIS 특허
+                KIPRIS 특허 조회
               </button>
               <button
                 type="button"
                 onClick={handleNtisVerify}
                 className="py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold whitespace-nowrap"
               >
-                NTIS R&D
+                NTIS R&D 조회
               </button>
               <button
                 type="button"

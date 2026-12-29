@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 import secrets
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
@@ -23,10 +23,20 @@ from app.schemas.schemas import (
     SurveyResponseOut,
 )
 from app.services.discovery_service import analyze_with_llm_if_configured
+from app.services.enrichment_service import (
+    get_enrichment_job,
+    get_latest_enrichment_job,
+    start_batch_enrichment,
+)
 from app.services.excel_service import generate_import_template, import_companies_from_excel
 from app.services.kipris_service import verify_company_patents_via_kipris
 from app.services.master_import_service import clean_company_display_name, merge_discovery_sources
 from app.services.ntis_service import verify_company_rnd_via_ntis
+from app.services.nts_service import (
+    apply_nts_status_to_company,
+    check_business_status_batch,
+    normalize_brn_digits,
+)
 from app.services.scoring_service import compute_global_fit_score
 
 settings = get_settings()
@@ -67,6 +77,7 @@ def list_companies(
     activity_status: str = Query(""),
     source_channel: str = Query(""),
     survey_status: str = Query(""),
+    missing_field: str = Query(""),
     has_global_exp: str = Query(""),
     min_fit_score: int = Query(0),
     db: Session = Depends(get_db),
@@ -121,7 +132,98 @@ def list_companies(
         ]
     if survey_status:
         results = [c for c in results if c.survey_summary.status == survey_status]
+    if missing_field:
+        if missing_field == "brn":
+            results = [c for c in results if not normalize_brn_digits(c.business_reg_no)]
+        elif missing_field == "email":
+            results = [c for c in results if not (c.company_email or c.contact_email or "").strip()]
+        elif missing_field == "phone":
+            results = [c for c in results if not (c.company_phone or c.contact_phone or "").strip()]
+        elif missing_field == "website":
+            results = [c for c in results if not (c.website or "").strip()]
+        elif missing_field == "ceo":
+            results = [c for c in results if not (c.ceo_name or "").strip()]
+        elif missing_field == "needs_review":
+            results = [c for c in results if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
+        elif missing_field == "inactive":
+            results = [c for c in results if c.activity_status in ("INACTIVE", "NON_SLEEPTECH")]
     return results
+
+
+@router.get("/quality-summary")
+def get_companies_quality_summary(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """최종 기업 DB 데이터 결측·최신화 품질 현황 집계."""
+    all_c = db.query(Company).all()
+    total = len(all_c)
+    return {
+        "total": total,
+        "valid_brn": sum(1 for c in all_c if normalize_brn_digits(c.business_reg_no)),
+        "missing_brn": sum(1 for c in all_c if not normalize_brn_digits(c.business_reg_no)),
+        "missing_email": sum(1 for c in all_c if not (c.company_email or c.contact_email or "").strip()),
+        "missing_phone": sum(1 for c in all_c if not (c.company_phone or c.contact_phone or "").strip()),
+        "missing_website": sum(1 for c in all_c if not (c.website or "").strip()),
+        "missing_ceo": sum(1 for c in all_c if not (c.ceo_name or "").strip()),
+        "needs_review": sum(1 for c in all_c if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")),
+        "inactive": sum(1 for c in all_c if c.activity_status in ("INACTIVE", "NON_SLEEPTECH")),
+        "nts_configured": bool(settings.nts_businessman_api_key),
+    }
+
+
+@router.post("/batch-enrich")
+def run_companies_batch_enrich(
+    payload: dict = Body(default_factory=dict),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """최종 기업 DB 일괄 최신화 작업 시작 (국세청 휴·폐업 / 홈페이지 / KIPRIS / NTIS / AI)."""
+    scope = str(payload.get("scope", "ALL"))
+    company_ids = payload.get("company_ids") or []
+    run_nts = bool(payload.get("run_nts_status", True))
+    run_hp = bool(payload.get("run_homepage", False))
+    run_kipris = bool(payload.get("run_kipris", False))
+    run_ntis = bool(payload.get("run_ntis", False))
+    run_ai = bool(payload.get("run_ai", False))
+
+    if run_nts and not settings.nts_businessman_api_key:
+        raise HTTPException(status_code=400, detail="국세청 API 키(NTS_BUSINESSMAN_API_KEY)가 설정되지 않았습니다.")
+
+    job = start_batch_enrichment(
+        scope=scope,
+        company_ids=company_ids,
+        run_nts_status=run_nts,
+        run_homepage=run_hp,
+        run_kipris=run_kipris,
+        run_ntis=run_ntis,
+        run_ai=run_ai,
+        actor_email=current_user.email,
+    )
+    record_audit(
+        db,
+        current_user,
+        "BATCH_ENRICH",
+        "Company",
+        job["job_id"],
+        f"범위={scope}, 국세청={run_nts}, 홈페이지={run_hp}, KIPRIS={run_kipris}, NTIS={run_ntis}, AI={run_ai}",
+        request,
+    )
+    return job
+
+
+@router.get("/batch-enrich/latest")
+def get_latest_batch_enrich(_: User = Depends(get_current_user)):
+    return get_latest_enrichment_job() or {"status": "IDLE"}
+
+
+@router.get("/batch-enrich/{job_id}")
+def get_batch_enrich_status(job_id: str, _: User = Depends(get_current_user)):
+    job = get_enrichment_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="일괄 최신화 작업을 찾을 수 없습니다.")
+    return job
 
 
 @router.post("", response_model=CompanyOut)
@@ -168,18 +270,19 @@ def download_template(
 async def upload_companies_excel(
     request: Request,
     file: UploadFile = File(...),
+    update_existing: bool = Query(True),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
 ):
     file_bytes = await file.read()
-    result = import_companies_from_excel(db, file_bytes)
+    result = import_companies_from_excel(db, file_bytes, update_existing=update_existing)
     record_audit(
         db,
         current_user,
         "IMPORT_EXCEL",
         "Company",
         "",
-        f"엑셀 업로드: 신규 {result['created']}건, 중복제외 {result['skipped_duplicates']}건",
+        f"엑셀 업로드(업서트={update_existing}): 신규 {result['created']}건, 보강 {result.get('updated', 0)}건, 중복제외 {result['skipped_duplicates']}건",
         request,
     )
     return result
@@ -543,6 +646,62 @@ def ntis_verify_company(
     record_audit(db, current_user, "NTIS_VERIFY", "Company", str(company.id), summary_note, request)
     return {
         "ntis": result,
+        "company": _serialize_company(company),
+    }
+
+
+@router.post("/{company_id}/nts-status")
+def verify_company_nts_status(
+    company_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """국세청 사업자등록정보 상태조회 API로 단건 기업의 계속/휴업/폐업 상태를 실시간 조회·반영."""
+    company = (
+        db.query(Company)
+        .options(
+            selectinload(Company.products),
+            selectinload(Company.matching_notes),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.response),
+            selectinload(Company.invitations).selectinload(SurveyInvitation.survey),
+        )
+        .filter(Company.id == company_id)
+        .first()
+    )
+    if not company:
+        raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
+
+    digits = normalize_brn_digits(company.business_reg_no)
+    if not digits:
+        raise HTTPException(status_code=400, detail="유효한 10자리 사업자등록번호가 등록되어 있지 않습니다.")
+
+    res_map, err = check_business_status_batch([digits])
+    if err:
+        raise HTTPException(status_code=502, detail=err)
+
+    item = res_map.get(digits) or {
+        "b_no": digits,
+        "b_stt": "국세청 미등록",
+        "b_stt_cd": "",
+        "tax_type": "",
+        "end_dt": "",
+        "status_category": "UNREGISTERED",
+    }
+    cat = apply_nts_status_to_company(company, item)
+    db.commit()
+    db.refresh(company)
+    record_audit(
+        db,
+        current_user,
+        "NTS_STATUS_VERIFY",
+        "Company",
+        str(company.id),
+        f"{company.name} ({company.business_reg_no}): {item['b_stt']} ({cat})",
+        request,
+    )
+    return {
+        "nts_status": item,
         "company": _serialize_company(company),
     }
 
