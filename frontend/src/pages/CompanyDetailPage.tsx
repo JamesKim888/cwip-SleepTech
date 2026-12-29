@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,6 +20,7 @@ import {
   Plus,
   Save,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -43,6 +44,7 @@ const DEFAULT_CHECKLIST: EvidenceChecklist = {
 
 export default function CompanyDetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [company, setCompany] = useState<Company | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -243,6 +245,22 @@ export default function CompanyDetailPage() {
     setNotice('산·학·연·병 협력 메모가 추가되었습니다.');
   };
 
+  const handleDeleteCompany = async () => {
+    if (!company) return;
+    if (!window.confirm(`'${company.name}' 기업을 기업 DB에서 영구 삭제하시겠습니까?\n(연결된 설문 초대 및 메모도 함께 삭제됩니다.)`)) {
+      return;
+    }
+    setBusyAction('delete');
+    try {
+      await api.delete(`/api/companies/${company.id}`);
+      navigate('/companies');
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '기업 삭제 권한이 없거나 오류가 발생했습니다.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   if (loading || !company) {
     return <div className="py-20 text-center text-slate-500 text-sm">기업 세부정보를 불러오는 중...</div>;
   }
@@ -269,12 +287,22 @@ export default function CompanyDetailPage() {
           </Link>
         </div>
 
-        <Link
-          to={`/companies/${company.id}/survey`}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-        >
-          설문조사 결과 보기 / 입력 <ArrowRight className="w-3.5 h-3.5" />
-        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={handleDeleteCompany}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold disabled:opacity-50 whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> 기업 삭제
+          </button>
+          <Link
+            to={`/companies/${company.id}/survey`}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold whitespace-nowrap"
+          >
+            설문조사 결과 보기 / 입력 <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
       {/* 상단 기업 헤더 카드 */}

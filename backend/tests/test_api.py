@@ -35,7 +35,9 @@ def test_full_sleeptech_workflow():
 
         companies = client.get("/api/companies", headers=admin_hdr)
         assert companies.status_code == 200
-        assert len(companies.json()) == 270
+        assert len(companies.json()) == 263
+        deleted_7 = {"슬립사이클 (Sleep Cycle)", "메테오", "레스팩토리", "텐마인즈 (10minds)", "브이티코퍼레이션", "동아제약", "바이탈아이씨"}
+        assert all(c["name"] not in deleted_7 for c in companies.json())
         first_c = companies.json()[0]
         assert first_c["name"] == "세라젬"
         assert all("(주)" not in c["name"] and "주식회사" not in c["name"] and "㈜" not in c["name"] for c in companies.json())
@@ -44,7 +46,7 @@ def test_full_sleeptech_workflow():
 
         # 공용 설문 기업명 한글(가나다순) 정렬 확인
         pub_names = [x["name"] for x in client.get("/api/public/survey-companies").json()]
-        assert len(pub_names) == 270
+        assert len(pub_names) == 263
         assert all("(주)" not in n and "주식회사" not in n for n in pub_names)
         assert pub_names[0][0] >= "가" and pub_names[0][0] <= "힣"
         hangul_names = [n for n in pub_names if "가" <= n[0] <= "힣"]
@@ -336,7 +338,7 @@ def test_full_sleeptech_workflow():
         # 12. 데이터 품질 점검 & 국세청 사업자 상태조회 로직 검증
         qsum = client.get("/api/companies/quality-summary", headers=admin_hdr)
         assert qsum.status_code == 200
-        assert qsum.json()["total"] >= 270
+        assert qsum.json()["total"] >= 263
 
         missing_email = client.get("/api/companies?missing_field=email", headers=admin_hdr)
         assert missing_email.status_code == 200

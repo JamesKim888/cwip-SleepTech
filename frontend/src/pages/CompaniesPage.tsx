@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -174,6 +175,25 @@ export default function CompaniesPage() {
     setShowCreate(false);
     setNotice(`신규 기업 '${res.data.name}'이 등록되었습니다.`);
     await loadCompanies();
+  };
+
+  const handleDeleteFlagged = async (companyId: number, companyName: string) => {
+    if (!window.confirm(`'${companyName}' 기업을 기업 DB에서 삭제하시겠습니까?`)) return;
+    try {
+      await api.delete(`/api/companies/${companyId}`);
+      setEnrichJob((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              flagged: (prev.flagged || []).filter((f: any) => f.company_id !== companyId),
+            }
+          : prev
+      );
+      setNotice(`'${companyName}' 기업이 삭제되었습니다.`);
+      await Promise.all([loadCompanies(), loadQuality()]);
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '기업 삭제 중 오류가 발생했습니다.');
+    }
   };
 
   const handleExcelImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -415,13 +435,25 @@ export default function CompaniesPage() {
                   </div>
                   <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
                     {enrichJob.flagged.map((f: any, i: number) => (
-                      <Link
+                      <div
                         key={`${f.company_id}-${i}`}
-                        to={`/companies/${f.company_id}`}
-                        className="px-2 py-1 rounded bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100 text-[11px] font-medium"
+                        className="inline-flex items-center rounded bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-medium overflow-hidden"
                       >
-                        <strong>{f.company_name}</strong> · {f.issue}
-                      </Link>
+                        <Link
+                          to={`/companies/${f.company_id}`}
+                          className="px-2 py-1 hover:bg-rose-100"
+                        >
+                          <strong>{f.company_name}</strong> · {f.issue}
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFlagged(f.company_id, f.company_name)}
+                          title={`${f.company_name} 즉시 삭제`}
+                          className="px-1.5 py-1 border-l border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </div>

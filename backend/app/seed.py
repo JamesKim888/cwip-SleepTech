@@ -6,6 +6,7 @@ from app.core.security import hash_password
 from app.models.entities import (
     AuditLog,
     Company,
+    DiscoveryCandidate,
     MatchingNote,
     Survey,
     SurveyInvitation,
@@ -140,6 +141,50 @@ def seed_initial_data(db: Session) -> None:
                 target_type="SurveyResponse",
                 target_id="ALL",
                 detail=f"정식 설문 개시 전 기존 테스트·샘플 설문결과 {deleted_cnt}건 1회 일괄 삭제 완료",
+                ip_address="system",
+            )
+        )
+        db.commit()
+
+    # 국세청 휴·폐업 및 미등록 확인 기업 7개사 1회 자동 삭제 (운영 DB 자동 반영)
+    closed_delete_marker = "ONE_TIME_DELETE_NTS_CLOSED_7_20261229"
+    if not db.query(AuditLog).filter(AuditLog.action == closed_delete_marker).first():
+        target_names = {
+            "슬립사이클 (Sleep Cycle)",
+            "메테오",
+            "레스팩토리",
+            "텐마인즈 (10minds)",
+            "브이티코퍼레이션",
+            "동아제약",
+            "바이탈아이씨",
+        }
+        target_brns = {
+            "556614-7368",
+            "245-81-02560",
+            "146-88-02369",
+            "120-88-07571",
+            "817-81-02614",
+            "204-86-40118",
+            "744-87-00187",
+        }
+        removed_names: list[str] = []
+        for comp in db.query(Company).all():
+            if comp.name in target_names or (comp.business_reg_no and comp.business_reg_no.strip() in target_brns):
+                db.query(DiscoveryCandidate).filter(
+                    DiscoveryCandidate.promoted_company_id == comp.id
+                ).update({DiscoveryCandidate.promoted_company_id: None}, synchronize_session=False)
+                db.query(DiscoveryCandidate).filter(
+                    DiscoveryCandidate.duplicate_company_id == comp.id
+                ).update({DiscoveryCandidate.duplicate_company_id: None}, synchronize_session=False)
+                removed_names.append(f"{comp.name}(#{comp.id})")
+                db.delete(comp)
+        db.add(
+            AuditLog(
+                user_email="system",
+                action=closed_delete_marker,
+                target_type="Company",
+                target_id="BATCH",
+                detail=f"국세청 폐업·미등록 기업 {len(removed_names)}개사 삭제: {', '.join(removed_names)}",
                 ip_address="system",
             )
         )

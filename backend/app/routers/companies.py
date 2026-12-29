@@ -8,7 +8,15 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user, record_audit, require_roles
 from app.core.security_guard import format_survey_response_out
-from app.models.entities import Company, CompanyProduct, MatchingNote, Survey, SurveyInvitation, User
+from app.models.entities import (
+    Company,
+    CompanyProduct,
+    DiscoveryCandidate,
+    MatchingNote,
+    Survey,
+    SurveyInvitation,
+    User,
+)
 from app.schemas.schemas import (
     ActivityVerifyRequest,
     CompanyCreate,
@@ -446,6 +454,12 @@ def delete_company(
     if not company:
         raise HTTPException(status_code=404, detail="기업을 찾을 수 없습니다.")
     name = company.name
+    db.query(DiscoveryCandidate).filter(
+        DiscoveryCandidate.promoted_company_id == company.id
+    ).update({DiscoveryCandidate.promoted_company_id: None}, synchronize_session=False)
+    db.query(DiscoveryCandidate).filter(
+        DiscoveryCandidate.duplicate_company_id == company.id
+    ).update({DiscoveryCandidate.duplicate_company_id: None}, synchronize_session=False)
     db.delete(company)
     db.commit()
     record_audit(db, current_user, "DELETE", "Company", str(company_id), name, request)
