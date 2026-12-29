@@ -92,13 +92,17 @@ def generate_analysis_report_docx(db: Session) -> bytes:
     _add_styled_table(doc, ["슬립테크 세부 분야", "기업 수", "비중(%)"], cat_rows)
 
     doc.add_paragraph("")
-    stage_counter = Counter(c.business_stage for c in active_companies)
+    stage_counter = Counter(
+        (i.response.confirmed_stage or (i.company.business_stage if i.company else ""))
+        for i in submitted
+        if i.response
+    )
     size_counter = Counter(c.company_size for c in active_companies)
     stage_rows = [
         [STAGE_LABELS.get(code, code), f"{stage_counter.get(code, 0)}개사"]
         for code in STAGE_LABELS
     ]
-    _add_styled_table(doc, ["사업화 단계", "기업 수"], stage_rows)
+    _add_styled_table(doc, ["사업화 단계 (설문 응답 기준)", "기업 수"], stage_rows)
 
     doc.add_paragraph(
         "기업 규모별 분포: "

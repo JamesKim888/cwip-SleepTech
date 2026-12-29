@@ -329,6 +329,8 @@ def test_full_sleeptech_workflow():
         assert ov_after_reset["kpis"]["global_candidates"] == 0
         assert ov_after_reset["funnel"][3]["count"] == 0
         assert ov_after_reset["top_global_companies"] == []
+        assert all(s["count"] == 0 for s in ov_after_reset["by_stage"])
+        assert all(r["total"] == 0 for r in ov_after_reset["cross_matrix"]["rows"])
 
         # 11. NTIS HTML 태그 제거 및 비기업(학회) 필터 검증
         from app.services.ntis_service import _clean_org_name, _is_likely_company, _strip_html

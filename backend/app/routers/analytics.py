@@ -487,7 +487,11 @@ def get_analytics_overview(
     _: User = Depends(get_current_user),
 ):
     companies = db.query(Company).order_by(Company.global_fit_score.desc()).all()
-    invs = db.query(SurveyInvitation).options(selectinload(SurveyInvitation.response)).all()
+    invs = (
+        db.query(SurveyInvitation)
+        .options(selectinload(SurveyInvitation.response), selectinload(SurveyInvitation.company))
+        .all()
+    )
     pending_candidates = db.query(DiscoveryCandidate).filter(DiscoveryCandidate.review_status == "PENDING").count()
 
     total = len(companies)
@@ -538,7 +542,12 @@ def get_analytics_overview(
     region_counter = Counter(c.region_sido or "미확인" for c in active_list)
     by_region = [{"region": r, "count": cnt} for r, cnt in region_counter.most_common()]
 
-    stage_counter = Counter(c.business_stage for c in active_list)
+    # 사업화 단계 분포는 설문조사 응답 완료 기업 기준으로만 집계
+    stage_counter = Counter(
+        (i.response.confirmed_stage or (i.company.business_stage if i.company else ""))
+        for i in submitted_invs
+        if i.response
+    )
     by_stage = [
         {"code": code, "label": label, "count": stage_counter.get(code, 0)}
         for code, label in STAGE_LABELS.items()
@@ -578,12 +587,27 @@ def get_analytics_overview(
     global_demands = [{"label": k, "count": cnt} for k, cnt in demand_counter.most_common()]
     target_regions = [{"label": k, "count": cnt} for k, cnt in target_region_counter.most_common()]
 
-    # 기업규모 × 사업화단계 교차분석 매트릭스
+    # 기업규모 × 사업화단계 교차분석 매트릭스 (설문조사 응답 완료 기업 기준)
+    q2_size_normalize = {
+        "스타트업/벤처": "스타트업",
+        "스타트업": "스타트업",
+        "중소기업": "중소기업",
+        "중견기업": "중견기업",
+        "대기업": "대기업",
+    }
     cross_matrix: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for c in active_list:
-        cross_matrix[SIZE_LABELS.get(c.company_size, c.company_size)][
-            STAGE_LABELS.get(c.business_stage, c.business_stage)
-        ] += 1
+    for inv in submitted_invs:
+        r = inv.response
+        c = inv.company
+        ans = r.answers_json or {}
+        raw_q2 = str(ans.get("q2_company_size") or "").strip()
+        size_label = q2_size_normalize.get(raw_q2) or (
+            SIZE_LABELS.get(c.company_size, c.company_size) if c else "중소기업"
+        )
+        stage_code = r.confirmed_stage or (c.business_stage if c else "")
+        stage_label = STAGE_LABELS.get(stage_code, stage_code)
+        if stage_label in STAGE_LABELS.values():
+            cross_matrix[size_label][stage_label] += 1
 
     cross_rows = []
     stage_names = list(STAGE_LABELS.values())

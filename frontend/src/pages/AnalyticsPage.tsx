@@ -25,7 +25,7 @@ export default function AnalyticsPage() {
 
       {/* 기업규모 × 사업화단계 교차분석 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 overflow-x-auto">
-        <h2 className="text-base font-bold text-slate-900 mb-3">기업규모 × 사업화단계 교차 분포 (슬립테크 활동 확인 기준)</h2>
+        <h2 className="text-base font-bold text-slate-900 mb-3">기업규모 × 사업화단계 교차 분포 (설문 응답 완료 기업 기준)</h2>
         <table className="w-full text-xs text-center border-collapse">
           <thead>
             <tr className="bg-slate-100 text-slate-700">
