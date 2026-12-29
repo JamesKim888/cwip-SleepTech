@@ -621,28 +621,28 @@ export default function SurveysPage() {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[960px] text-xs text-left border-collapse">
-            <thead className="bg-slate-50 text-slate-600 border-b">
+          <table className="w-full min-w-[1040px] text-[13px] text-left border-collapse">
+            <thead className="bg-slate-50 text-slate-700 border-b text-[13px]">
               <tr>
                 {canEdit && (
-                  <th className="px-2 py-2.5 w-8 text-center">
+                  <th className="px-3 py-3 w-11 text-center">
                     <input
                       type="checkbox"
                       checked={allVisibleSelected}
                       onChange={toggleSelectVisible}
                       title="표시된 유효 이메일 기업 전체 선택"
-                      className="rounded border-slate-300"
+                      className="w-4 h-4 rounded border-slate-300"
                     />
                   </th>
                 )}
-                <th className="px-3 py-2.5 w-[150px] whitespace-nowrap">기업명</th>
-                <th className="px-2 py-2.5 w-[68px] text-center whitespace-nowrap bg-blue-50/50 text-blue-800">메일발송</th>
-                <th className="px-2 py-2.5 w-[68px] text-center whitespace-nowrap bg-amber-50/50 text-amber-800">전화통화</th>
-                <th className="px-2 py-2.5 w-[68px] text-center whitespace-nowrap bg-purple-50/50 text-purple-800">접수확인</th>
-                <th className="px-2 py-2.5 w-[68px] text-center whitespace-nowrap bg-emerald-50/50 text-emerald-800">설문완료</th>
-                <th className="px-2.5 py-2.5 w-[145px] whitespace-nowrap">전화번호</th>
-                <th className="px-2.5 py-2.5 min-w-[180px] whitespace-nowrap">기업 이메일</th>
-                <th className="px-2.5 py-2.5 w-[230px] text-center whitespace-nowrap">조회 및 발송</th>
+                <th className="px-3.5 py-3 w-[16%] whitespace-nowrap">기업명</th>
+                <th className="px-2 py-3 w-[7%] text-center whitespace-nowrap bg-blue-50/50 text-blue-800">메일발송</th>
+                <th className="px-2 py-3 w-[7%] text-center whitespace-nowrap bg-amber-50/50 text-amber-800">전화통화</th>
+                <th className="px-2 py-3 w-[7%] text-center whitespace-nowrap bg-purple-50/50 text-purple-800">접수확인</th>
+                <th className="px-2 py-3 w-[7%] text-center whitespace-nowrap bg-emerald-50/50 text-emerald-800">설문완료</th>
+                <th className="px-3 py-3 w-[16%] whitespace-nowrap">전화번호</th>
+                <th className="px-3 py-3 w-[19%] whitespace-nowrap">기업 이메일</th>
+                <th className="px-3 py-3 w-[21%] text-center whitespace-nowrap">조회 및 발송</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -655,36 +655,36 @@ export default function SurveysPage() {
                 return (
                   <tr key={inv.id} className="hover:bg-blue-50/30 align-middle">
                     {canEdit && (
-                      <td className="px-2 py-2.5 text-center">
+                      <td className="px-3 py-3 text-center">
                         <input
                           type="checkbox"
                           checked={selectedSet.has(inv.id)}
                           disabled={!inv.has_valid_email}
                           onChange={() => toggleSelectOne(inv.id)}
-                          className="rounded border-slate-300 disabled:opacity-30"
+                          className="w-4 h-4 rounded border-slate-300 disabled:opacity-30"
                         />
                       </td>
                     )}
 
                     {/* 기업명 (클릭 시 기업 세부정보 이동) */}
-                    <td className="px-3 py-2.5 max-w-[160px]">
+                    <td className="px-3.5 py-3">
                       <Link
                         to={`/companies/${inv.company_id}`}
                         title={`${inv.company_name} (클릭하여 기업 세부정보·통화메모 보기)`}
-                        className="block font-bold text-slate-900 hover:text-blue-700 hover:underline truncate"
+                        className="block text-[14px] font-bold text-slate-900 hover:text-blue-700 hover:underline truncate"
                       >
                         {inv.company_name}
                       </Link>
                       {inv.progress_memo && (
-                        <div className="text-[10px] text-amber-700 truncate mt-0.5" title={inv.progress_memo}>
+                        <div className="text-[11px] text-amber-700 truncate mt-0.5" title={inv.progress_memo}>
                           메모: {inv.progress_memo}
                         </div>
                       )}
                     </td>
 
                     {/* 1. 메일발송 체크박스 */}
-                    <td className="px-2 py-2.5 text-center whitespace-nowrap bg-blue-50/20">
-                      <div className="inline-flex flex-col items-center gap-0.5">
+                    <td className="px-2 py-3 text-center whitespace-nowrap bg-blue-50/20">
+                      <div className="inline-flex flex-col items-center gap-1">
                         <input
                           type="checkbox"
                           checked={emailSent}
@@ -705,24 +705,24 @@ export default function SurveysPage() {
                           className="w-4 h-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                         />
                         {!inv.has_valid_email ? (
-                          <span className="text-[10px] text-zinc-400">미등록</span>
+                          <span className="text-[11px] text-zinc-400">미등록</span>
                         ) : inv.email_status === 'FAILED' ? (
-                          <span className="text-[10px] text-rose-600 font-semibold" title={inv.last_email_error}>
+                          <span className="text-[11px] text-rose-600 font-semibold" title={inv.last_email_error}>
                             실패
                           </span>
                         ) : emailSent ? (
-                          <span className="text-[10px] text-blue-700 font-mono" title={inv.last_sent_at ? fmtShortDate(inv.last_sent_at) : ''}>
+                          <span className="text-[11px] text-blue-700 font-mono font-semibold" title={inv.last_sent_at ? fmtShortDate(inv.last_sent_at) : ''}>
                             {inv.email_send_count}회
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-400">미발송</span>
+                          <span className="text-[11px] text-slate-400">미발송</span>
                         )}
                       </div>
                     </td>
 
                     {/* 2. 전화통화 체크박스 */}
-                    <td className="px-2 py-2.5 text-center whitespace-nowrap bg-amber-50/20">
-                      <label className="inline-flex flex-col items-center gap-0.5 cursor-pointer select-none">
+                    <td className="px-2 py-3 text-center whitespace-nowrap bg-amber-50/20">
+                      <label className="inline-flex flex-col items-center gap-1 cursor-pointer select-none">
                         {isRowSaving ? (
                           <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
                         ) : (
@@ -738,7 +738,7 @@ export default function SurveysPage() {
                         )}
                         <span
                           title={inv.phone_called_at ? fmtShortDate(inv.phone_called_at) : ''}
-                          className={`text-[10px] ${
+                          className={`text-[11px] ${
                             inv.phone_called ? 'text-amber-700 font-semibold' : 'text-slate-400'
                           }`}
                         >
@@ -748,8 +748,8 @@ export default function SurveysPage() {
                     </td>
 
                     {/* 3. 접수확인 체크박스 */}
-                    <td className="px-2 py-2.5 text-center whitespace-nowrap bg-purple-50/20">
-                      <label className="inline-flex flex-col items-center gap-0.5 cursor-pointer select-none">
+                    <td className="px-2 py-3 text-center whitespace-nowrap bg-purple-50/20">
+                      <label className="inline-flex flex-col items-center gap-1 cursor-pointer select-none">
                         {isRowSaving ? (
                           <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
                         ) : (
@@ -765,7 +765,7 @@ export default function SurveysPage() {
                         )}
                         <span
                           title={inv.receipt_confirmed_at ? fmtShortDate(inv.receipt_confirmed_at) : ''}
-                          className={`text-[10px] ${
+                          className={`text-[11px] ${
                             inv.receipt_confirmed ? 'text-purple-700 font-semibold' : 'text-slate-400'
                           }`}
                         >
@@ -775,8 +775,8 @@ export default function SurveysPage() {
                     </td>
 
                     {/* 4. 설문완료 체크박스 */}
-                    <td className="px-2 py-2.5 text-center whitespace-nowrap bg-emerald-50/20">
-                      <div className="inline-flex flex-col items-center gap-0.5">
+                    <td className="px-2 py-3 text-center whitespace-nowrap bg-emerald-50/20">
+                      <div className="inline-flex flex-col items-center gap-1">
                         <input
                           type="checkbox"
                           checked={isSubmitted}
@@ -790,7 +790,7 @@ export default function SurveysPage() {
                         />
                         <span
                           title={inv.submitted_at ? fmtShortDate(inv.submitted_at) : ''}
-                          className={`text-[10px] ${
+                          className={`text-[11px] ${
                             isSubmitted ? 'text-emerald-700 font-semibold' : 'text-slate-400'
                           }`}
                         >
@@ -800,13 +800,13 @@ export default function SurveysPage() {
                     </td>
 
                     {/* 전화번호 */}
-                    <td className="px-2.5 py-2.5 max-w-[150px]">
+                    <td className="px-3 py-3">
                       {inv.company_phone ? (
                         <div
-                          className="flex items-center gap-1 font-mono text-[11px] text-slate-700 truncate"
+                          className="flex items-center gap-1.5 font-mono text-[13px] text-slate-700 truncate max-w-[220px]"
                           title={inv.company_phone}
                         >
-                          <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                          <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span className="truncate">{inv.company_phone}</span>
                         </div>
                       ) : (
@@ -815,44 +815,44 @@ export default function SurveysPage() {
                     </td>
 
                     {/* 기업 이메일 */}
-                    <td className="px-2.5 py-2.5 max-w-[210px]" title={displayEmail}>
-                      <div className="font-mono text-[11px] text-slate-600 truncate">
+                    <td className="px-3 py-3" title={displayEmail}>
+                      <div className="font-mono text-[13px] text-slate-700 truncate max-w-[260px]">
                         {displayEmail || '-'}
                       </div>
                     </td>
 
                     {/* 조회 및 발송: 메일발송 + 세부정보 + 설문결과 */}
-                    <td className="px-2.5 py-2.5 whitespace-nowrap">
+                    <td className="px-3 py-3 whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1.5">
                         {canEdit && (
                           <button
                             onClick={() => inv.has_valid_email && openSingleEmailModal(inv)}
                             disabled={!inv.has_valid_email}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                             title={
                               inv.has_valid_email
                                 ? `${inv.company_name}에 설문 메일 발송`
                                 : '이메일 미등록 기업'
                             }
                           >
-                            <Mail className="w-3 h-3 shrink-0" /> {emailSent ? '재발송' : '메일발송'}
+                            <Mail className="w-3.5 h-3.5 shrink-0" /> {emailSent ? '재발송' : '메일발송'}
                           </button>
                         )}
                         <Link
                           to={`/companies/${inv.company_id}`}
-                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-brand-700 hover:bg-brand-800 text-white font-semibold text-[11px] whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-brand-700 hover:bg-brand-800 text-white font-semibold text-xs whitespace-nowrap shrink-0"
                         >
-                          <FileText className="w-3 h-3 shrink-0" /> 세부정보
+                          <FileText className="w-3.5 h-3.5 shrink-0" /> 세부정보
                         </Link>
                         <Link
                           to={`/companies/${inv.company_id}/survey`}
-                          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md font-semibold text-[11px] border whitespace-nowrap shrink-0 ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md font-semibold text-xs border whitespace-nowrap shrink-0 ${
                             isSubmitted
                               ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
                               : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                           }`}
                         >
-                          <ClipboardCheck className="w-3 h-3 shrink-0" /> 설문결과
+                          <ClipboardCheck className="w-3.5 h-3.5 shrink-0" /> 설문결과
                         </Link>
                       </div>
                     </td>
