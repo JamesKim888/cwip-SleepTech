@@ -1,5 +1,6 @@
 import { CheckCircle2, ClipboardList, Globe2, ShieldCheck } from 'lucide-react';
 import {
+  normalizeQ16Label,
   Q1_4_REVENUE_ROWS,
   Q1_5_STAFF_ROWS,
   Q9_SEVERITY_ROWS,
@@ -40,8 +41,9 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
           <div><span className="text-slate-500">Q1-5. 이메일:</span> <strong>{a.q3_6_email || response.respondent_email || '-'}</strong></div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-1. 기업명</span><strong className="text-sm text-slate-900">{a.q1_1_company_name || '-'}</strong></div>
+          <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">사업자등록번호 (선택)</span><strong className="font-mono text-slate-800">{a.q1_1_business_reg_no || '-'}</strong></div>
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-2. 설립연도 / Q3. 기업규모</span><strong>{a.q1_2_founded_year || '-'}년 · {a.q2_company_size || '-'}</strong></div>
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-3. 본사 소재지</span><strong>{a.q1_3_region || '-'}</strong></div>
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q2-4. 부서</span><strong>{deptLabel}</strong></div>
@@ -184,7 +186,7 @@ export default function SurveyResultView({ response }: { response: SurveyRespons
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q13. 해외 진출 경험</span><strong>{a.q13_global_exp || (response.has_global_exp ? '진출 경험 있음' : '계획 없음')}</strong></div>
-          <div className="p-3 rounded-lg bg-blue-50 border border-blue-200"><span className="text-blue-700 block">Q16. 국제협력 지원사업 참여의향</span><strong className="text-blue-900">{a.q16_program_interest || response.program_interest}</strong></div>
+          <div className="p-3 rounded-lg bg-blue-50 border border-blue-200"><span className="text-blue-700 block">Q16. 국제협력 지원사업 참여의향</span><strong className="text-blue-900">{normalizeQ16Label(a.q16_program_interest || response.program_interest)}</strong></div>
           <div className="p-3 rounded-lg bg-slate-50 border"><span className="text-slate-500 block">Q18. 산·학·연·병 협력 수요</span><strong>{a.q18_collab_demand || '-'}</strong></div>
         </div>
 

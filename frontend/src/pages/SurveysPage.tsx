@@ -174,9 +174,12 @@ export default function SurveysPage() {
   };
 
   const handleDeleteSingleResponse = async (inv: SurveyInvitation) => {
-    if (!window.confirm(`'${inv.company_name}'의 설문 응답 결과를 삭제하시겠습니까?`)) return;
+    if (!window.confirm(`'${inv.company_name}'의 설문 응답 내용 전체를 삭제하시겠습니까?\n삭제 후 응답 대기 상태로 복원됩니다.`)) return;
     await api.delete(`/api/surveys/invitations/${inv.id}/response`);
-    setNotice(`'${inv.company_name}' 설문 응답이 삭제되어 응답 대기 상태로 변경되었습니다.`);
+    if (previewInv?.id === inv.id) {
+      setPreviewInv(null);
+    }
+    setNotice(`'${inv.company_name}' 설문 응답이 전체 삭제되어 응답 대기 상태로 변경되었습니다.`);
     await loadSurveys();
     if (activeSurveyId) await loadInvitations(activeSurveyId);
   };
@@ -1243,9 +1246,18 @@ export default function SurveysPage() {
                 <p className="text-xs text-blue-200">기업별 전체 응답 내역 조회</p>
               </div>
               <div className="flex items-center gap-2">
+                {me?.role === 'ADMIN' && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSingleResponse(previewInv)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> 설문내용 전체 삭제
+                  </button>
+                )}
                 <Link
                   to={`/companies/${previewInv.company_id}/survey`}
-                  className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap"
                 >
                   전체 화면으로 보기 / 수정
                 </Link>

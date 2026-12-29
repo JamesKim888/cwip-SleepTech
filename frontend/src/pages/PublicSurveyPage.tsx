@@ -49,6 +49,7 @@ export default function PublicSurveyPage() {
           setInitialAnswers(
             createEmptyAnswers({
               q1_1_company_name: d.company_name || '',
+              q1_1_business_reg_no: d.company_business_reg_no || '',
               q1_2_founded_year: d.company_founded_year ? String(d.company_founded_year) : '',
               q1_3_region: normalizeRegionToFullName(d.company_region || ''),
               q3_4_company_phone: d.company_phone || '',

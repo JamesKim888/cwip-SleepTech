@@ -160,10 +160,23 @@ export const Q15_GLOBAL_DEMANDS = [
 ];
 
 export const Q16_PROGRAM_INTEREST = [
-  '1 적극참여희망',
-  '2 조건부검토',
-  '3 참여의향낮음',
+  '적극참여희망',
+  '조건부검토',
+  '참여의향낮음',
 ];
+
+export function normalizeQ16Label(raw?: string): string {
+  if (!raw) return '';
+  const map: Record<string, string> = {
+    '1 적극참여희망': '적극참여희망',
+    '2 조건부검토': '조건부검토',
+    '3 참여의향낮음': '참여의향낮음',
+    '1_적극참여희망': '적극참여희망',
+    '2_조건부검토': '조건부검토',
+    '3_참여의향낮음': '참여의향낮음',
+  };
+  return map[raw.trim()] || raw.trim();
+}
 
 export const Q17_PREFERRED_PROGRAMS = [
   '해외 현지 실증(PoC) 및 테스트베드 지원',
@@ -185,6 +198,7 @@ export const PRIVACY_CONSENT_DESC =
 
 export interface FullSurveyAnswers {
   q1_1_company_name: string;
+  q1_1_business_reg_no: string;
   q1_2_founded_year: string;
   q1_3_region: string;
   q1_4_revenue_grid: Record<string, string>;
@@ -220,8 +234,9 @@ export interface FullSurveyAnswers {
 }
 
 export function createEmptyAnswers(prefill?: Partial<FullSurveyAnswers>): FullSurveyAnswers {
-  return {
+  const merged: FullSurveyAnswers = {
     q1_1_company_name: '',
+    q1_1_business_reg_no: '',
     q1_2_founded_year: '',
     q1_3_region: '',
     q1_4_revenue_grid: {},
@@ -256,6 +271,10 @@ export function createEmptyAnswers(prefill?: Partial<FullSurveyAnswers>): FullSu
     privacy_consent: '',
     ...prefill,
   };
+  if (merged.q16_program_interest) {
+    merged.q16_program_interest = normalizeQ16Label(merged.q16_program_interest);
+  }
+  return merged;
 }
 
 export function normalizeRegionToFullName(shortSido: string): string {

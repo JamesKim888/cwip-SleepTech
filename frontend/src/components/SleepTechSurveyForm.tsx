@@ -75,6 +75,14 @@ function formatMobilePhone(raw: string): string {
   return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
 }
 
+function formatBusinessRegNo(raw: string): string {
+  const d = raw.replace(/\D/g, '').slice(0, 10);
+  if (!d) return '';
+  if (d.length <= 3) return d;
+  if (d.length <= 5) return `${d.slice(0, 3)}-${d.slice(3)}`;
+  return `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}`;
+}
+
 const STEPS = [
   { id: 0, short: '조사 안내', title: SURVEY_TITLE },
   { id: 1, short: 'PART 1 (Q1~Q3)', title: 'PART 1. 기업 일반현황 및 응답자 정보 (Q1~Q3)' },
@@ -102,6 +110,9 @@ export default function SleepTechSurveyForm({
   const [step, setStep] = useState(isProxyMode ? 1 : 0);
   const [ans, setAns] = useState<FullSurveyAnswers>(() => ({
     ...initialAnswers,
+    q1_1_business_reg_no: initialAnswers.q1_1_business_reg_no
+      ? formatBusinessRegNo(initialAnswers.q1_1_business_reg_no)
+      : '',
     q3_4_company_phone: initialAnswers.q3_4_company_phone
       ? formatCompanyPhone(initialAnswers.q3_4_company_phone)
       : '',
@@ -449,7 +460,7 @@ export default function SleepTechSurveyForm({
           <div className="space-y-4">
             <div className="bg-brand-800 text-white rounded-xl px-6 py-4">
               <h2 className="text-base font-bold">PART 1. 응답자 정보 및 기업 일반현황 (Q1~Q3)</h2>
-              <p className="text-xs text-blue-200 mt-0.5">설문 응답 담당자 정보 및 귀사의 기본 현황을 입력해 주세요. (모든 항목 필수)</p>
+              <p className="text-xs text-blue-200 mt-0.5">설문 응답 담당자 정보 및 귀사의 기본 현황을 입력해 주세요. (선택 항목 제외 필수)</p>
             </div>
 
             {/* Q1 응답자 정보 */}
@@ -540,7 +551,7 @@ export default function SleepTechSurveyForm({
             </div>
 
             {/* Q2 기업 일반현황 */}
-            <div className="bg-white rounded-xl border border-slate-200 p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
               <div id="field-q2-1">
                 <label className="font-bold text-slate-800">Q2-1. 기업명 <span className="text-rose-500">*</span></label>
                 <input
@@ -560,6 +571,19 @@ export default function SleepTechSurveyForm({
                   </datalist>
                 )}
                 {renderFieldError('field-q2-1')}
+              </div>
+              <div id="field-q2-brn">
+                <label className="font-bold text-slate-800">
+                  사업자등록번호 <span className="text-slate-400 font-normal">(선택)</span>
+                </label>
+                <input
+                  inputMode="numeric"
+                  maxLength={12}
+                  value={ans.q1_1_business_reg_no}
+                  onChange={(e) => setField('q1_1_business_reg_no', formatBusinessRegNo(e.target.value))}
+                  placeholder="예: 000-00-00000 (미입력 가능)"
+                  className="w-full mt-1.5 px-3 py-2 border border-slate-200 rounded-lg font-mono"
+                />
               </div>
               <div id="field-q2-2">
                 <label className="font-bold text-slate-800">Q2-2. 설립연도 (예: 2020) <span className="text-rose-500">*</span></label>

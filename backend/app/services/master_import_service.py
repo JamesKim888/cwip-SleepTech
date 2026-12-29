@@ -503,11 +503,14 @@ def cleanup_existing_company_names(db: Session) -> int:
         if c_dirty:
             changed += 1
 
-    # 설문 응답 answers_json 내 q1_1_company_name 및 Q16 레거시 언더바 표기 함께 정리
+    # 설문 응답 answers_json 내 q1_1_company_name 및 Q16 숫자/언더바 표기 함께 정리
     q16_migrate = {
-        "1_적극참여희망": "1 적극참여희망",
-        "2_조건부검토": "2 조건부검토",
-        "3_참여의향낮음": "3 참여의향낮음",
+        "1 적극참여희망": "적극참여희망",
+        "2 조건부검토": "조건부검토",
+        "3 참여의향낮음": "참여의향낮음",
+        "1_적극참여희망": "적극참여희망",
+        "2_조건부검토": "조건부검토",
+        "3_참여의향낮음": "참여의향낮음",
     }
     for resp in db.query(SurveyResponse).all():
         ans = dict(resp.answers_json or {})

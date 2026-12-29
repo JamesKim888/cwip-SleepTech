@@ -83,12 +83,24 @@ Q10_PAIN_MAP = {
 }
 
 Q16_INTEREST_MAP = {
+    "적극참여희망": "HIGH",
+    "조건부검토": "MEDIUM",
+    "참여의향낮음": "LOW",
     "1 적극참여희망": "HIGH",
     "2 조건부검토": "MEDIUM",
     "3 참여의향낮음": "LOW",
     "1_적극참여희망": "HIGH",
     "2_조건부검토": "MEDIUM",
     "3_참여의향낮음": "LOW",
+}
+
+Q16_CANONICAL_LABEL = {
+    "1 적극참여희망": "적극참여희망",
+    "2 조건부검토": "조건부검토",
+    "3 참여의향낮음": "참여의향낮음",
+    "1_적극참여희망": "적극참여희망",
+    "2_조건부검토": "조건부검토",
+    "3_참여의향낮음": "참여의향낮음",
 }
 
 
@@ -234,6 +246,10 @@ def _derive_summary_from_answers(data: dict[str, Any]) -> dict[str, Any]:
         data["global_demands"] = q15
 
     q16 = str(ans.get("q16_program_interest", "")).strip()
+    if q16 in Q16_CANONICAL_LABEL:
+        q16 = Q16_CANONICAL_LABEL[q16]
+        ans["q16_program_interest"] = q16
+        data["answers_json"] = ans
     if q16 in Q16_INTEREST_MAP:
         data["program_interest"] = Q16_INTEREST_MAP[q16]
 
@@ -255,8 +271,23 @@ def _sync_company_from_response(
     company: Company,
     resp: SurveyResponse,
     plain_answers: dict[str, Any] | None = None,
+    db: Session | None = None,
 ) -> None:
     ans: dict[str, Any] = plain_answers if plain_answers is not None else (resp.answers_json or {})
+
+    raw_brn = str(ans.get("q1_1_business_reg_no", "")).strip()
+    if raw_brn:
+        can_set_brn = True
+        if db is not None:
+            dup = (
+                db.query(Company.id)
+                .filter(Company.business_reg_no == raw_brn, Company.id != company.id)
+                .first()
+            )
+            if dup is not None:
+                can_set_brn = False
+        if can_set_brn:
+            company.business_reg_no = raw_brn
 
     if ans.get("q1_2_founded_year"):
         m = re.search(r"(19|20)\d{2}", str(ans["q1_2_founded_year"]))
@@ -508,7 +539,7 @@ def submit_proxy_response(
     inv.respondent_name = plain_data.get("respondent_name") or inv.respondent_name
     inv.respondent_email = plain_data.get("respondent_email") or inv.respondent_email
     if inv.company:
-        _sync_company_from_response(inv.company, resp, plain_answers=plain_data.get("answers_json"))
+        _sync_company_from_response(inv.company, resp, plain_answers=plain_data.get("answers_json"), db=db)
 
     db.commit()
     db.refresh(resp)
@@ -1064,7 +1095,7 @@ def submit_open_public_survey(
     inv.submitted_at = datetime.now(timezone.utc)
     inv.respondent_name = plain_data.get("respondent_name") or ""
     inv.respondent_email = plain_data.get("respondent_email") or ""
-    _sync_company_from_response(matched, resp, plain_answers=ans)
+    _sync_company_from_response(matched, resp, plain_answers=ans, db=db)
 
     db.commit()
     db.refresh(resp)
@@ -1101,6 +1132,7 @@ def get_public_survey(token: str, db: Session = Depends(get_db)):
         "survey_status": inv.survey.status,
         "company_id": c.id,
         "company_name": c.name,
+        "company_business_reg_no": c.business_reg_no or "",
         "company_region": c.region_sido,
         "company_founded_year": c.founded_year,
         "company_size": c.company_size,
@@ -1160,7 +1192,7 @@ def submit_public_survey(
     inv.respondent_name = plain_data.get("respondent_name") or inv.respondent_name
     inv.respondent_email = plain_data.get("respondent_email") or inv.respondent_email
     if inv.company:
-        _sync_company_from_response(inv.company, resp, plain_answers=plain_data.get("answers_json"))
+        _sync_company_from_response(inv.company, resp, plain_answers=plain_data.get("answers_json"), db=db)
 
     db.commit()
     db.refresh(resp)

@@ -8,6 +8,7 @@ import {
   Edit3,
   ExternalLink,
   FileText,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import SleepTechSurveyForm from '../components/SleepTechSurveyForm';
@@ -17,30 +18,42 @@ import {
   FullSurveyAnswers,
   normalizeRegionToFullName,
 } from '../data/surveyFormSchema';
-import { CATEGORY_LABELS, Company } from '../types';
+import { CATEGORY_LABELS, Company, User } from '../types';
 
 export default function CompanySurveyResultPage() {
   const { id } = useParams();
   const [company, setCompany] = useState<Company | null>(null);
+  const [me, setMe] = useState<User | null>(null);
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState('');
   const [initialAnswers, setInitialAnswers] = useState<FullSurveyAnswers>(createEmptyAnswers());
 
   const loadData = async () => {
-    const res = await api.post(`/api/companies/${id}/ensure-survey`);
+    const [res, meRes] = await Promise.all([
+      api.post(`/api/companies/${id}/ensure-survey`),
+      api.get<User>('/api/auth/me').catch(() => ({ data: null })),
+    ]);
     const c: Company = res.data;
     setCompany(c);
+    if (meRes.data) setMe(meRes.data);
 
     const r = c.survey_summary?.response;
     const saved = r?.answers_json;
     if (saved && Object.keys(saved).length > 0) {
-      setInitialAnswers(createEmptyAnswers(saved));
+      setInitialAnswers(
+        createEmptyAnswers({
+          q1_1_business_reg_no: c.business_reg_no || '',
+          ...saved,
+        })
+      );
       setEditing(false);
     } else {
       setInitialAnswers(
         createEmptyAnswers({
           q1_1_company_name: c.name,
+          q1_1_business_reg_no: c.business_reg_no || '',
           q1_2_founded_year: c.founded_year ? String(c.founded_year) : '',
           q1_3_region: normalizeRegionToFullName(c.region_sido || ''),
           q3_1_name: c.contact_name || (c.ceo_name ? c.ceo_name.split(',')[0].trim() : ''),
@@ -71,6 +84,22 @@ export default function CompanySurveyResultPage() {
     });
     setNotice('구글 설문지 Q1~Q19 전체 항목이 저장되어 기업 세부정보 및 통계에 반영되었습니다.');
     await loadData();
+  };
+
+  const handleDeleteResponse = async () => {
+    const invId = company?.survey_summary?.invitation_id;
+    if (!invId || !company) return;
+    if (!window.confirm(`'${company.name}'의 설문 응답 내용 전체를 삭제하시겠습니까?\n삭제 후 응답 대기 상태로 복원됩니다.`)) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await api.delete(`/api/surveys/invitations/${invId}/response`);
+      setNotice(`'${company.name}'의 설문 응답 내용이 전체 삭제되었습니다.`);
+      await loadData();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   if (!company) {
@@ -147,13 +176,25 @@ export default function CompanySurveyResultPage() {
             </>
           )}
           {resp && (
-            <button
-              type="button"
-              onClick={() => setEditing((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold whitespace-nowrap"
-            >
-              <Edit3 className="w-3.5 h-3.5" /> {editing ? '결과 리포트 보기' : 'Q1~Q19 응답 수정'}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setEditing((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                <Edit3 className="w-3.5 h-3.5" /> {editing ? '결과 리포트 보기' : 'Q1~Q19 응답 수정'}
+              </button>
+              {me?.role === 'ADMIN' && (
+                <button
+                  type="button"
+                  onClick={handleDeleteResponse}
+                  disabled={deleting}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> {deleting ? '삭제 중...' : '설문내용 전체 삭제'}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

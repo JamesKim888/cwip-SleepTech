@@ -148,6 +148,7 @@ def test_full_sleeptech_workflow():
                 "respondent_position": "이사",
                 "answers_json": {
                     "q1_1_company_name": "테스트기업",
+                    "q1_1_business_reg_no": "123-45-67891",
                     "q1_2_founded_year": "2021",
                     "q1_3_region": "경상남도",
                     "q2_company_size": "스타트업/벤처",
@@ -163,7 +164,7 @@ def test_full_sleeptech_workflow():
                     "q13_global_exp": "준비 중",
                     "q14_2_planned_regions": ["북미 (미국, 캐나다)", "일본"],
                     "q15_global_demands": ["현지 실증 (PoC)", "해외 인증·인허가 취득"],
-                    "q16_program_interest": "1 적극참여희망",
+                    "q16_program_interest": "적극참여희망",
                     "q19_other_opinions": "FDA 및 현지 실증 지원 희망",
                     "privacy_consent": "동의함",
                 },
@@ -171,7 +172,8 @@ def test_full_sleeptech_workflow():
             },
         )
         assert pub_post.status_code == 200
-        assert pub_post.json()["answers_json"]["q16_program_interest"] == "1 적극참여희망"
+        assert pub_post.json()["answers_json"]["q16_program_interest"] == "적극참여희망"
+        assert pub_post.json()["answers_json"]["q1_1_business_reg_no"] == "123-45-67891"
 
         # 공용 설문 제출(/api/public/survey-open) -> 기존 기업 '(주)바디프랜드' 자동 매칭 확인
         open_post = client.post(
@@ -194,7 +196,7 @@ def test_full_sleeptech_workflow():
                     "q13_global_exp": "진출 경험 있음",
                     "q14_2_planned_regions": ["북미 (미국, 캐나다)"],
                     "q15_global_demands": ["해외 파트너 발굴"],
-                    "q16_program_interest": "1 적극참여희망",
+                    "q16_program_interest": "적극참여희망",
                     "q19_other_opinions": "해외 전시회 지원 희망",
                     "privacy_consent": "동의함",
                 }
@@ -219,7 +221,7 @@ def test_full_sleeptech_workflow():
         assert len(si["open_ended"]) == si["meta"]["filtered_count"]
 
         survey_items_filtered = client.get(
-            "/api/analytics/survey-items?interest_q16=1+적극참여희망",
+            "/api/analytics/survey-items?interest_q16=적극참여희망",
             headers=admin_hdr,
         )
         assert survey_items_filtered.status_code == 200
