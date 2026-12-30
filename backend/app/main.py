@@ -37,6 +37,10 @@ def _ensure_company_json_columns() -> None:
                 conn.execute(text("ALTER TABLE companies ADD COLUMN corp_cls VARCHAR(60) DEFAULT ''"))
             if "financial_history" not in existing_cols:
                 conn.execute(text("ALTER TABLE companies ADD COLUMN financial_history JSON DEFAULT '[]'"))
+            if "survey_excluded" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN survey_excluded BOOLEAN DEFAULT FALSE"))
+            if "survey_exclude_reason" not in existing_cols:
+                conn.execute(text("ALTER TABLE companies ADD COLUMN survey_exclude_reason VARCHAR(200) DEFAULT ''"))
         if "survey_invitations" in table_names:
             inv_cols = {c["name"] for c in insp.get_columns("survey_invitations")}
             if "email_status" not in inv_cols:

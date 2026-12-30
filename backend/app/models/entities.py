@@ -115,6 +115,8 @@ class Company(Base):
     )
     activity_evidence_note = Column(Text, default="")
     exclusion_reason = Column(String(255), default="")
+    survey_excluded = Column(Boolean, default=False, index=True)
+    survey_exclude_reason = Column(String(200), default="")
     verify_status = Column(String(20), default="DRAFT", index=True)  # DRAFT | VERIFIED
     verified_by = Column(String(80), default="")
     verified_at = Column(DateTime(timezone=True), nullable=True)

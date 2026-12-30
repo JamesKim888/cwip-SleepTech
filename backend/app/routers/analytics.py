@@ -410,12 +410,13 @@ def compute_survey_item_analytics(
         f"산·학·연·병 협력(Q18) 적극 희망 기업은 {collab_high_cnt}개사({_pct(collab_high_cnt, n)}%)로 조사되었다."
     )
 
+    eligible_invs = [i for i in invs if not (i.company and bool(i.company.survey_excluded))]
     return {
         "meta": {
-            "total_invitations": len(invs),
+            "total_invitations": len(eligible_invs),
             "total_submitted": len(all_submitted),
             "filtered_count": n,
-            "response_rate": _pct(len(all_submitted), len(invs)),
+            "response_rate": _pct(len(all_submitted), len(eligible_invs)),
             "filter_options": {
                 "categories": Q4_CATEGORIES,
                 "sizes": Q2_SIZES,
@@ -503,6 +504,7 @@ def get_analytics_overview(
     active_list = [c for c in companies if c.activity_status == "ACTIVE_SLEEPTECH"]
     review_list = [c for c in companies if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
     excluded_list = [c for c in companies if c.activity_status in ("NON_SLEEPTECH", "INACTIVE")]
+    eligible_invs = [i for i in invs if not (i.company and bool(i.company.survey_excluded))]
     submitted_invs = [i for i in invs if i.status == "SUBMITTED" and i.response is not None]
     submitted_company_ids = {i.company_id for i in submitted_invs}
     # 국제협력·해외실증 유망기업(65점+)은 설문조사 응답 완료 기업 기준으로만 집계
@@ -522,7 +524,7 @@ def get_analytics_overview(
         {
             "stage": "수요조사(설문) 응답 완료",
             "count": len(submitted_invs),
-            "ratio": round(len(submitted_invs) / max(1, len(invs)) * 100, 1) if invs else 0.0,
+            "ratio": round(len(submitted_invs) / max(1, len(eligible_invs)) * 100, 1) if eligible_invs else 0.0,
         },
         {
             "stage": "해외실증·국제협력 유망(65점+)",
@@ -648,9 +650,9 @@ def get_analytics_overview(
             "needs_review": len(review_list),
             "excluded_companies": len(excluded_list),
             "pending_discovery_candidates": pending_candidates,
-            "survey_invitations": len(invs),
+            "survey_invitations": len(eligible_invs),
             "survey_submitted": len(submitted_invs),
-            "survey_response_rate": round(len(submitted_invs) / max(1, len(invs)) * 100, 1) if invs else 0.0,
+            "survey_response_rate": round(len(submitted_invs) / max(1, len(eligible_invs)) * 100, 1) if eligible_invs else 0.0,
             "global_candidates": len(global_candidates),
             "high_interest_count": interest_counter.get("HIGH", 0),
         },

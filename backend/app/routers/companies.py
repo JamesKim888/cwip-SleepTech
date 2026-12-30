@@ -28,6 +28,7 @@ from app.schemas.schemas import (
     MatchingNoteOut,
     ProductCreate,
     ProductOut,
+    SurveyExclusionSaveRequest,
     SurveyResponseOut,
 )
 from app.services.discovery_service import analyze_with_llm_if_configured, fetch_homepage_snippet
@@ -100,6 +101,7 @@ def list_companies(
     activity_status: str = Query(""),
     source_channel: str = Query(""),
     survey_status: str = Query(""),
+    survey_excluded: str = Query(""),
     missing_field: str = Query(""),
     has_global_exp: str = Query(""),
     min_fit_score: int = Query(0),
@@ -156,6 +158,10 @@ def list_companies(
         ]
     if survey_status:
         results = [c for c in results if c.survey_summary.status == survey_status]
+    if survey_excluded == "excluded":
+        results = [c for c in results if c.survey_excluded]
+    elif survey_excluded == "included":
+        results = [c for c in results if not c.survey_excluded]
     if missing_field:
         if missing_field == "brn":
             results = [c for c in results if not normalize_brn_digits(c.business_reg_no)]
@@ -210,6 +216,7 @@ def get_companies_quality_summary(
         ),
         "needs_review": sum(1 for c in all_c if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")),
         "inactive": sum(1 for c in all_c if c.activity_status in ("INACTIVE", "NON_SLEEPTECH")),
+        "survey_excluded_count": sum(1 for c in all_c if bool(c.survey_excluded)),
         "nts_configured": bool(settings.nts_businessman_api_key),
         "opendart_configured": bool(settings.effective_opendart_key),
         "kipris_configured": bool(settings.kipris_api_key),
@@ -277,6 +284,50 @@ def get_batch_enrich_status(job_id: str, _: User = Depends(get_current_user)):
     if not job:
         raise HTTPException(status_code=404, detail="일괄 최신화 작업을 찾을 수 없습니다.")
     return job
+
+
+@router.post("/survey-exclusions/save")
+def save_survey_exclusions(
+    payload: SurveyExclusionSaveRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "RESEARCHER")),
+):
+    """기업별 설문대상 제외 여부 및 제외사유 변경분 저장 (저장 버튼 클릭 시 반영)."""
+    if not payload.items:
+        return {"status": "ok", "updated": 0, "message": "변경된 항목이 없습니다."}
+
+    updated_names: list[str] = []
+    for item in payload.items:
+        comp = db.get(Company, item.company_id)
+        if not comp:
+            continue
+        excluded = bool(item.survey_excluded)
+        reason = (item.survey_exclude_reason or "").strip()
+        if excluded and not reason:
+            if comp.company_size == "LARGE":
+                reason = "대기업"
+            elif not (comp.company_email or comp.contact_email or "").strip():
+                reason = "이메일 누락"
+        comp.survey_excluded = excluded
+        comp.survey_exclude_reason = reason if excluded else ""
+        updated_names.append(f"{comp.name}({'제외:' + reason if excluded else '대상복원'})")
+
+    db.commit()
+    record_audit(
+        db,
+        current_user,
+        "SURVEY_EXCLUDE_UPDATE",
+        "Company",
+        f"{len(updated_names)}건",
+        ", ".join(updated_names[:20]),
+        request,
+    )
+    return {
+        "status": "ok",
+        "updated": len(updated_names),
+        "message": f"설문대상 제외 설정 {len(updated_names)}건이 저장되었습니다.",
+    }
 
 
 @router.post("", response_model=CompanyOut)

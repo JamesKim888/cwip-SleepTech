@@ -39,6 +39,7 @@ def generate_analysis_report_docx(db: Session) -> bytes:
     """과업지시서 IV. 성과품 규격: 설문조사 결과 및 산업현황 분석 보고서 초안(.docx, HWP 호환)."""
     companies = db.query(Company).order_by(Company.global_fit_score.desc()).all()
     invitations = db.query(SurveyInvitation).all()
+    eligible_invs = [i for i in invitations if not (i.company and bool(i.company.survey_excluded))]
     submitted = [i for i in invitations if i.status == "SUBMITTED" and i.response is not None]
 
     submitted_ids = {i.company_id for i in submitted}
@@ -117,8 +118,8 @@ def generate_analysis_report_docx(db: Session) -> bytes:
 
     doc.add_heading("3. 기업 대상 수요조사 항목별 분석 (Q1~Q19)", level=1)
     doc.add_paragraph(
-        f"총 발송 {len(invitations)}개사 중 {len(submitted)}개사가 응답을 완료하였습니다 "
-        f"(응답률 {round(len(submitted)/max(1,len(invitations))*100, 1)}%)."
+        f"총 설문대상 {len(eligible_invs)}개사 중 {len(submitted)}개사가 응답을 완료하였습니다 "
+        f"(응답률 {round(len(submitted)/max(1,len(eligible_invs))*100, 1)}%)."
     )
     doc.add_paragraph(draft["part1"])
     doc.add_paragraph(draft["part2"])

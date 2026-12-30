@@ -164,6 +164,8 @@ class CompanyBase(BaseModel):
     )
     activity_evidence_note: str = ""
     exclusion_reason: str = ""
+    survey_excluded: bool = False
+    survey_exclude_reason: str = ""
     verify_status: str = "DRAFT"
 
 
@@ -219,7 +221,19 @@ class CompanyUpdate(BaseModel):
     evidence_checklist: dict[str, bool] | None = None
     activity_evidence_note: str | None = None
     exclusion_reason: str | None = None
+    survey_excluded: bool | None = None
+    survey_exclude_reason: str | None = None
     verify_status: str | None = None
+
+
+class SurveyExclusionItem(BaseModel):
+    company_id: int
+    survey_excluded: bool
+    survey_exclude_reason: str = ""
+
+
+class SurveyExclusionSaveRequest(BaseModel):
+    items: list[SurveyExclusionItem] = Field(default_factory=list)
 
 
 class ActivityVerifyRequest(BaseModel):
@@ -427,6 +441,8 @@ class InvitationOut(BaseModel):
     progress_updated_by: str = ""
     progress_updated_at: datetime | None = None
     progress_stage: str = "NOT_STARTED"  # NOT_STARTED | EMAIL_SENT | PHONE_CALLED | RECEIPT_CONFIRMED | SUBMITTED
+    survey_excluded: bool = False
+    survey_exclude_reason: str = ""
     response: SurveyResponseOut | None = None
 
 

@@ -8,6 +8,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Save,
   Search,
   ShieldCheck,
   Trash2,
@@ -20,7 +21,10 @@ import {
   CATEGORY_LABELS,
   CHANNEL_BADGE_STYLES,
   Company,
+  getAutoSurveyExcludeReason,
+  SIZE_LABELS,
   STAGE_LABELS,
+  SURVEY_EXCLUDE_REASONS,
 } from '../types';
 
 const PAGE_SIZE = 30;
@@ -31,14 +35,22 @@ export default function CompaniesPage() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [category, setCategory] = useState('');
+  const [sizeFilter, setSizeFilter] = useState('');
   const [sourceChannel, setSourceChannel] = useState('');
   const [activityStatus, setActivityStatus] = useState('');
   const [surveyStatus, setSurveyStatus] = useState('');
+  const [surveyExcludedFilter, setSurveyExcludedFilter] = useState('');
   const [missingField, setMissingField] = useState('');
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
   const [notice, setNotice] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 설문대상 제외 변경 대기 상태 (체크 후 '저장' 버튼 클릭 시 일괄 저장)
+  const [pendingExclusions, setPendingExclusions] = useState<
+    Record<number, { survey_excluded: boolean; survey_exclude_reason: string }>
+  >({});
+  const [savingExclusions, setSavingExclusions] = useState(false);
 
   // 데이터 품질 점검 & 일괄 최신화 상태
   const [quality, setQuality] = useState<any>(null);
@@ -88,9 +100,11 @@ export default function CompaniesPage() {
         params: {
           q,
           category,
+          size: sizeFilter,
           source_channel: sourceChannel,
           activity_status: activityStatus,
           survey_status: surveyStatus,
+          survey_excluded: surveyExcludedFilter,
           missing_field: missingField,
         },
       });
@@ -103,7 +117,7 @@ export default function CompaniesPage() {
 
   useEffect(() => {
     loadCompanies();
-  }, [category, sourceChannel, activityStatus, surveyStatus, missingField]);
+  }, [category, sizeFilter, sourceChannel, activityStatus, surveyStatus, surveyExcludedFilter, missingField]);
 
   useEffect(() => {
     loadQuality();
@@ -190,6 +204,88 @@ export default function CompaniesPage() {
     () => companies.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
     [companies, page]
   );
+
+  const getEffectiveExclusion = (c: Company) => {
+    const pending = pendingExclusions[c.id];
+    const autoReason = getAutoSurveyExcludeReason(c);
+    if (pending) {
+      return {
+        survey_excluded: pending.survey_excluded,
+        survey_exclude_reason: pending.survey_exclude_reason,
+        display_reason: pending.survey_excluded
+          ? pending.survey_exclude_reason
+          : autoReason,
+        isDirty: true,
+      };
+    }
+    const savedExcluded = Boolean(c.survey_excluded);
+    const savedReason = c.survey_exclude_reason || '';
+    return {
+      survey_excluded: savedExcluded,
+      survey_exclude_reason: savedReason,
+      display_reason: savedReason || autoReason,
+      isDirty: false,
+    };
+  };
+
+  const updatePendingExclusion = (
+    c: Company,
+    nextExcluded: boolean,
+    nextReason: string
+  ) => {
+    const savedExcluded = Boolean(c.survey_excluded);
+    const savedReason = c.survey_exclude_reason || '';
+    const normalizedNextReason = nextExcluded ? nextReason : '';
+    setPendingExclusions((prev) => {
+      const next = { ...prev };
+      if (nextExcluded === savedExcluded && normalizedNextReason === savedReason) {
+        delete next[c.id];
+      } else {
+        next[c.id] = {
+          survey_excluded: nextExcluded,
+          survey_exclude_reason: normalizedNextReason,
+        };
+      }
+      return next;
+    });
+  };
+
+  const pendingExclusionIds = Object.keys(pendingExclusions).map(Number);
+  const pendingExclusionCount = pendingExclusionIds.length;
+
+  const handleSaveExclusions = async () => {
+    if (pendingExclusionCount === 0) return;
+    const submittedExcludedNames = companies
+      .filter(
+        (c) =>
+          pendingExclusions[c.id]?.survey_excluded &&
+          c.survey_summary?.status === 'SUBMITTED'
+      )
+      .map((c) => c.name);
+    if (submittedExcludedNames.length > 0) {
+      const ok = window.confirm(
+        `이미 설문 응답이 완료된 기업(${submittedExcludedNames.join(', ')})이 제외 항목에 포함되어 있습니다.\n그래도 저장하시겠습니까?`
+      );
+      if (!ok) return;
+    }
+
+    setSavingExclusions(true);
+    try {
+      const items = pendingExclusionIds.map((cid) => ({
+        company_id: cid,
+        survey_excluded: pendingExclusions[cid].survey_excluded,
+        survey_exclude_reason: pendingExclusions[cid].survey_exclude_reason,
+      }));
+      const res = await api.post('/api/companies/survey-exclusions/save', { items });
+      setPendingExclusions({});
+      setNotice(res.data.message || `설문대상 제외 설정 ${items.length}건이 저장되었습니다.`);
+      await Promise.all([loadCompanies(), loadQuality()]);
+    } catch (err: any) {
+      setNotice(err.response?.data?.detail || '설문대상 제외 저장 중 오류가 발생했습니다.');
+    } finally {
+      setSavingExclusions(false);
+    }
+  };
 
   const handleCreateCompany = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -567,9 +663,12 @@ export default function CompaniesPage() {
           ].map((item) => (
             <button
               key={item.k}
-              onClick={() => setMissingField(item.k)}
+              onClick={() => {
+                setMissingField(item.k);
+                setSurveyExcludedFilter('');
+              }}
               className={`px-2.5 py-1 rounded-full border font-semibold whitespace-nowrap transition-colors ${
-                missingField === item.k
+                missingField === item.k && !surveyExcludedFilter
                   ? 'bg-amber-600 border-amber-600 text-white'
                   : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50'
               }`}
@@ -577,6 +676,19 @@ export default function CompaniesPage() {
               {item.l}
             </button>
           ))}
+          <button
+            onClick={() => {
+              setMissingField('');
+              setSurveyExcludedFilter((prev) => (prev === 'excluded' ? '' : 'excluded'));
+            }}
+            className={`px-2.5 py-1 rounded-full border font-semibold whitespace-nowrap transition-colors ${
+              surveyExcludedFilter === 'excluded'
+                ? 'bg-rose-600 border-rose-600 text-white'
+                : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+            }`}
+          >
+            설문제외 ({quality.survey_excluded_count ?? 0})
+          </button>
         </div>
       )}
 
@@ -648,6 +760,17 @@ export default function CompaniesPage() {
           </select>
 
           <select
+            value={sizeFilter}
+            onChange={(e) => setSizeFilter(e.target.value)}
+            className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+          >
+            <option value="">규모 전체</option>
+            {Object.entries(SIZE_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>{v}</option>
+            ))}
+          </select>
+
+          <select
             value={surveyStatus}
             onChange={(e) => setSurveyStatus(e.target.value)}
             className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
@@ -657,32 +780,85 @@ export default function CompaniesPage() {
             <option value="PENDING">설문 대기</option>
             <option value="NONE">미발급</option>
           </select>
+
+          <select
+            value={surveyExcludedFilter}
+            onChange={(e) => setSurveyExcludedFilter(e.target.value)}
+            className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+          >
+            <option value="">설문대상 전체</option>
+            <option value="included">설문대상만</option>
+            <option value="excluded">설문제외만</option>
+          </select>
         </div>
       </div>
 
+      {/* 설문대상 제외 변경사항 저장 바 */}
+      {pendingExclusionCount > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="font-bold text-amber-900">
+            설문대상 제외 설정 <strong>{pendingExclusionCount}개사</strong>가 변경되었습니다. 아래 <strong>저장</strong> 버튼을 눌러야 반영됩니다.
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingExclusions({})}
+              disabled={savingExclusions}
+              className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-semibold"
+            >
+              변경 취소
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveExclusions}
+              disabled={savingExclusions}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white font-bold disabled:opacity-50"
+            >
+              {savingExclusions ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              설문제외 저장 ({pendingExclusionCount}건)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 기업 리스트 테이블 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50/70">
+          <span className="text-slate-600">
+            우측 <strong>설문제외</strong> 체크 및 사유 선택 후 <strong>저장</strong> 버튼을 누르면 설문 발송·응답률 모수에서 제외됩니다.
+          </span>
+          <button
+            type="button"
+            onClick={handleSaveExclusions}
+            disabled={savingExclusions || pendingExclusionCount === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white font-bold disabled:opacity-40 whitespace-nowrap"
+          >
+            {savingExclusions ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            설문제외 저장{pendingExclusionCount > 0 ? ` (${pendingExclusionCount}건)` : ''}
+          </button>
+        </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-xs text-left border-collapse">
+          <table className="w-full min-w-[1060px] text-xs text-left border-collapse">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
                 <th className="px-2.5 py-3 w-11 text-center whitespace-nowrap">연번</th>
                 <th className="px-3 py-3 whitespace-nowrap">기업명 / 대표자 · 사업자번호</th>
                 <th className="px-2.5 py-3 w-16 whitespace-nowrap">소재지</th>
-                <th className="px-3 py-3 min-w-[220px] whitespace-nowrap">전체주소</th>
+                <th className="px-3 py-3 min-w-[200px] whitespace-nowrap">전체주소</th>
                 <th className="px-3 py-3 whitespace-nowrap">슬립테크 분류 / 특징</th>
-                <th className="px-2.5 py-3 w-[132px] whitespace-nowrap">발굴처</th>
-                <th className="px-2.5 py-3 w-[112px] whitespace-nowrap">활동 / 설문</th>
+                <th className="px-2.5 py-3 w-[124px] whitespace-nowrap">발굴처</th>
+                <th className="px-2.5 py-3 w-[104px] whitespace-nowrap">활동 / 설문</th>
+                <th className="px-2.5 py-3 w-[195px] whitespace-nowrap bg-rose-50/50 text-rose-800">설문제외 / 사유</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="p-10 text-center text-slate-400">기업 리스트를 불러오는 중...</td>
+                  <td colSpan={8} className="p-10 text-center text-slate-400">기업 리스트를 불러오는 중...</td>
                 </tr>
               ) : pagedCompanies.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-10 text-center text-slate-400">조건에 해당하는 기업이 없습니다.</td>
+                  <td colSpan={8} className="p-10 text-center text-slate-400">조건에 해당하는 기업이 없습니다.</td>
                 </tr>
               ) : (
                 pagedCompanies.map((c) => {
@@ -698,11 +874,18 @@ export default function CompaniesPage() {
                       ? '활동 중단'
                       : '미검증';
                   const surv = c.survey_summary;
+                  const ex = getEffectiveExclusion(c);
                   return (
                     <tr
                       key={c.id}
                       onClick={() => navigate(`/companies/${c.id}`)}
-                      className="hover:bg-blue-50/40 cursor-pointer transition-colors align-middle"
+                      className={`hover:bg-blue-50/40 cursor-pointer transition-colors align-middle ${
+                        ex.isDirty
+                          ? 'bg-amber-50/60'
+                          : ex.survey_excluded
+                          ? 'bg-slate-50/80 text-slate-500'
+                          : ''
+                      }`}
                     >
                       <td className="px-2.5 py-3 text-center font-mono text-slate-400 whitespace-nowrap">
                         {c.seq_no ?? c.id}
@@ -766,19 +949,82 @@ export default function CompaniesPage() {
                           </span>
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
-                              surv?.status === 'SUBMITTED'
+                              ex.survey_excluded
+                                ? 'bg-rose-100 text-rose-700'
+                                : surv?.status === 'SUBMITTED'
                                 ? 'bg-blue-100 text-blue-800'
                                 : surv?.status === 'PENDING'
                                 ? 'bg-slate-100 text-slate-600'
                                 : 'bg-zinc-100 text-zinc-400'
                             }`}
                           >
-                            {surv?.status === 'SUBMITTED'
+                            {ex.survey_excluded
+                              ? '설문 제외'
+                              : surv?.status === 'SUBMITTED'
                               ? '설문 완료'
                               : surv?.status === 'PENDING'
                               ? '설문 대기'
                               : '미발급'}
                           </span>
+                        </div>
+                      </td>
+                      <td
+                        className="px-2.5 py-2.5 whitespace-nowrap bg-rose-50/20"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <label className="inline-flex items-center gap-1 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={ex.survey_excluded}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                updatePendingExclusion(
+                                  c,
+                                  checked,
+                                  checked ? ex.display_reason : ''
+                                );
+                              }}
+                              className="w-4 h-4 rounded border-slate-300 accent-rose-600"
+                              title="체크 후 상단 '설문제외 저장' 버튼을 클릭하면 저장됩니다."
+                            />
+                            <span className={`text-[11px] font-semibold ${ex.survey_excluded ? 'text-rose-700' : 'text-slate-500'}`}>
+                              제외
+                            </span>
+                          </label>
+                          <select
+                            value={ex.display_reason}
+                            onChange={(e) => {
+                              const nextReason = e.target.value;
+                              updatePendingExclusion(
+                                c,
+                                ex.survey_excluded,
+                                nextReason
+                              );
+                            }}
+                            disabled={!ex.survey_excluded}
+                            className={`px-1.5 py-1 rounded border text-[11px] bg-white min-w-[104px] ${
+                              ex.survey_excluded
+                                ? 'border-rose-300 text-rose-800 font-semibold'
+                                : ex.display_reason
+                                ? 'border-slate-200 text-slate-600 bg-slate-50'
+                                : 'border-slate-200 text-slate-400 bg-slate-50'
+                            }`}
+                            title={
+                              ex.survey_excluded
+                                ? '설문제외 사유 선택'
+                                : ex.display_reason
+                                ? `자동 감지 사유: ${ex.display_reason} (제외 체크 시 자동 적용)`
+                                : '제외 체크 시 사유 선택 가능'
+                            }
+                          >
+                            <option value="">사유 선택</option>
+                            {SURVEY_EXCLUDE_REASONS.map((reason) => (
+                              <option key={reason} value={reason}>
+                                {reason}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       </td>
                     </tr>

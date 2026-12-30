@@ -641,4 +641,90 @@ def test_survey_email_automation(monkeypatch):
         assert st2["summary"]["phone_called_count"] >= 1
         assert st2["summary"]["receipt_confirmed_count"] >= 1
 
+        # 9. 설문조사 제외(체크 후 저장) 및 제외사유 자동 표시 / 발송·집계 제외 검증
+        all_companies = client.get("/api/companies", headers=admin_hdr).json()
+        large_comp = next(c for c in all_companies if c["company_size"] == "LARGE")
+        no_email_comp = next(
+            c
+            for c in all_companies
+            if c["company_size"] != "LARGE" and not (c.get("company_email") or c.get("contact_email") or "").strip()
+        )
+        custom_comp = next(
+            c
+            for c in all_companies
+            if c["id"] not in (large_comp["id"], no_email_comp["id"])
+            and (c.get("company_email") or "").strip()
+        )
+
+        # VIEWER는 설문제외 저장 불가
+        assert (
+            client.post(
+                "/api/companies/survey-exclusions/save",
+                json={"items": [{"company_id": large_comp["id"], "survey_excluded": True, "survey_exclude_reason": ""}]},
+                headers=viewer_hdr,
+            ).status_code
+            == 403
+        )
+
+        # 대기업(빈 사유 -> '대기업' 자동), 이메일 누락(빈 사유 -> '이메일 누락' 자동), 사용자 지정 사유('제약회사') 일괄 저장
+        save_ex = client.post(
+            "/api/companies/survey-exclusions/save",
+            json={
+                "items": [
+                    {"company_id": large_comp["id"], "survey_excluded": True, "survey_exclude_reason": ""},
+                    {"company_id": no_email_comp["id"], "survey_excluded": True, "survey_exclude_reason": ""},
+                    {"company_id": custom_comp["id"], "survey_excluded": True, "survey_exclude_reason": "제약회사"},
+                ]
+            },
+            headers=admin_hdr,
+        )
+        assert save_ex.status_code == 200, save_ex.text
+        assert save_ex.json()["updated"] == 3
+
+        excluded_list = client.get("/api/companies?survey_excluded=excluded", headers=admin_hdr).json()
+        ex_map = {c["id"]: c for c in excluded_list}
+        assert ex_map[large_comp["id"]]["survey_exclude_reason"] == "대기업"
+        assert ex_map[no_email_comp["id"]]["survey_exclude_reason"] == "이메일 누락"
+        assert ex_map[custom_comp["id"]]["survey_exclude_reason"] == "제약회사"
+
+        qsum_ex = client.get("/api/companies/quality-summary", headers=admin_hdr).json()
+        assert qsum_ex["survey_excluded_count"] >= 3
+
+        # 제외된 기업은 공용 설문 기업 목록에서 제외됨
+        pub_ids = {x["id"] for x in client.get("/api/public/survey-companies").json()}
+        assert large_comp["id"] not in pub_ids
+        assert custom_comp["id"] not in pub_ids
+
+        # 제외된 기업은 이메일 발송 시 건너뜀 및 email-status 모수에서 차감
+        invs_ex = client.get(f"/api/surveys/{survey_id}/invitations", headers=admin_hdr).json()
+        custom_inv = next(i for i in invs_ex if i["company_id"] == custom_comp["id"])
+        assert custom_inv["survey_excluded"] is True
+        assert custom_inv["survey_exclude_reason"] == "제약회사"
+
+        send_ex = client.post(
+            f"/api/surveys/{survey_id}/emails/send",
+            json={"mode": "SELECTED", "invitation_ids": [custom_inv["id"]], "run_async": False},
+            headers=admin_hdr,
+        )
+        assert send_ex.status_code == 400
+        assert "설문제외: 1개사" in send_ex.json()["detail"]
+
+        st_ex = client.get(f"/api/surveys/{survey_id}/email-status", headers=admin_hdr).json()
+        assert st_ex["summary"]["excluded_count"] >= 3
+
+        # 제외 해제 저장 시 사유 초기화 확인
+        restore_ex = client.post(
+            "/api/companies/survey-exclusions/save",
+            json={
+                "items": [
+                    {"company_id": custom_comp["id"], "survey_excluded": False, "survey_exclude_reason": ""},
+                ]
+            },
+            headers=admin_hdr,
+        )
+        assert restore_ex.status_code == 200
+        restored = client.get(f"/api/companies/{custom_comp['id']}", headers=admin_hdr).json()
+        assert restored["survey_excluded"] is False
+        assert restored["survey_exclude_reason"] == ""
+
     get_settings.cache_clear()

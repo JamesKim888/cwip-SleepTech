@@ -232,6 +232,7 @@ def export_deliverable_excel(db: Session) -> bytes:
     active_list = [c for c in companies if c.activity_status == "ACTIVE_SLEEPTECH"]
     review_list = [c for c in companies if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
     excluded_list = [c for c in companies if c.activity_status in ("NON_SLEEPTECH", "INACTIVE")]
+    eligible_invs = [i for i in invitations if not (i.company and bool(i.company.survey_excluded))]
     submitted_invs = [i for i in invitations if i.status == "SUBMITTED" and i.response is not None]
     global_candidates = [c for c in active_list if c.global_fit_score >= 65]
 
@@ -242,7 +243,7 @@ def export_deliverable_excel(db: Session) -> bytes:
         ("슬립테크 기업활동 확인(적합)", len(active_list), round(len(active_list) / total * 100, 1) if total else 0.0),
         ("추가 확인·미검증", len(review_list), round(len(review_list) / total * 100, 1) if total else 0.0),
         ("비슬립테크·활동중단(제외)", len(excluded_list), round(len(excluded_list) / total * 100, 1) if total else 0.0),
-        ("수요조사(설문) 응답 완료", len(submitted_invs), round(len(submitted_invs) / max(1, len(invitations)) * 100, 1) if invitations else 0.0),
+        ("수요조사(설문) 응답 완료", len(submitted_invs), round(len(submitted_invs) / max(1, len(eligible_invs)) * 100, 1) if eligible_invs else 0.0),
         ("국제협력·해외실증 유망기업(65점+)", len(global_candidates), round(len(global_candidates) / max(1, len(active_list)) * 100, 1) if active_list else 0.0),
     ]
     for r in funnel_rows:

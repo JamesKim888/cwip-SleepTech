@@ -170,6 +170,8 @@ export interface Company {
   evidence_checklist: EvidenceChecklist;
   activity_evidence_note: string;
   exclusion_reason: string;
+  survey_excluded?: boolean;
+  survey_exclude_reason?: string;
   verify_status: 'DRAFT' | 'VERIFIED';
   verified_by: string;
   verified_at: string | null;
@@ -263,6 +265,8 @@ export interface SurveyInvitation {
   progress_updated_by: string;
   progress_updated_at: string | null;
   progress_stage: SurveyProgressStage | string;
+  survey_excluded?: boolean;
+  survey_exclude_reason?: string;
   response?: SurveyResponseData | null;
 }
 
@@ -306,6 +310,7 @@ export interface SurveyEmailStatus {
   };
   summary: {
     total_invitations: number;
+    excluded_count?: number;
     with_email: number;
     without_email: number;
     not_sent_eligible: number;
@@ -360,6 +365,27 @@ export const SIZE_LABELS: Record<string, string> = {
   MID: '중견기업',
   LARGE: '대기업',
 };
+
+export const SURVEY_EXCLUDE_REASONS = [
+  '대기업',
+  '금융·보험사',
+  '제약회사',
+  '식품회사',
+  '화장품',
+  '중복법인',
+  '이메일 누락',
+  '기타',
+] as const;
+
+export function getAutoSurveyExcludeReason(c: {
+  company_size?: string;
+  company_email?: string;
+  contact_email?: string;
+}): string {
+  if (c.company_size === 'LARGE') return '대기업';
+  if (!(c.company_email || c.contact_email || '').trim()) return '이메일 누락';
+  return '';
+}
 
 export const ACTIVITY_META: Record<string, { label: string; badge: string }> = {
   ACTIVE_SLEEPTECH: { label: '슬립테크 활동 확인', badge: 'bg-emerald-100 text-emerald-800 border-emerald-200' },

@@ -34,6 +34,8 @@ import {
   PAIN_POINT_LABELS,
   SIZE_LABELS,
   STAGE_LABELS,
+  SURVEY_EXCLUDE_REASONS,
+  getAutoSurveyExcludeReason,
 } from '../types';
 
 const DEFAULT_FIN_YEARS = [2023, 2024, 2025];
@@ -163,6 +165,8 @@ export default function CompanyDetailPage() {
       rnd_track_record: c.rnd_track_record || '',
       target_countries: c.target_countries || '',
       international_interest: c.international_interest || 'MEDIUM',
+      survey_excluded: Boolean(c.survey_excluded),
+      survey_exclude_reason: c.survey_exclude_reason || '',
     });
     setFinRows(buildEditableFinancialRows(c.financial_history));
     setProgPhoneCalled(Boolean(c.survey_summary?.phone_called));
@@ -286,6 +290,10 @@ export default function CompanyDetailPage() {
       employee_count: parseOptionalInt(form.employee_count),
       sleeptech_employee_count: parseOptionalInt(form.sleeptech_employee_count),
       revenue_krw_million: parseOptionalInt(form.revenue_krw_million),
+      survey_excluded: Boolean(form.survey_excluded),
+      survey_exclude_reason: form.survey_excluded
+        ? form.survey_exclude_reason || getAutoSurveyExcludeReason(form)
+        : '',
       financial_history: cleanedHistory,
     };
     await api.patch(`/api/companies/${id}`, payload);
@@ -514,6 +522,11 @@ export default function CompanyDetailPage() {
               <span className="px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 text-xs font-semibold">
                 {CATEGORY_LABELS[company.primary_category] || company.primary_category}
               </span>
+              {company.survey_excluded && (
+                <span className="px-2.5 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold">
+                  설문대상 제외{company.survey_exclude_reason ? ` · ${company.survey_exclude_reason}` : ''}
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 pt-1">
               <span className="inline-flex items-center gap-1"><Building2 className="w-3.5 h-3.5 text-slate-400" /> 사업자번호: <strong>{company.business_reg_no || '미확인'}</strong></span>
@@ -657,6 +670,70 @@ export default function CompanyDetailPage() {
                       className="w-full mt-1 px-2.5 py-1.5 border rounded-lg bg-white font-mono"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* 설문대상 제외 설정 (상단 세부정보 저장 클릭 시 반영) */}
+              <div
+                className={`sm:col-span-2 p-3.5 rounded-xl border space-y-2 ${
+                  form.survey_excluded
+                    ? 'bg-rose-50/70 border-rose-200'
+                    : 'bg-slate-50/70 border-slate-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.survey_excluded)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const autoReason = getAutoSurveyExcludeReason(form);
+                        setForm({
+                          ...form,
+                          survey_excluded: checked,
+                          survey_exclude_reason: checked
+                            ? form.survey_exclude_reason || autoReason
+                            : '',
+                        });
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 accent-rose-600"
+                    />
+                    <span className={`font-bold ${form.survey_excluded ? 'text-rose-800' : 'text-slate-800'}`}>
+                      설문대상 제외
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      (체크 후 상단 &apos;세부정보 저장&apos; 클릭 시 저장)
+                    </span>
+                  </label>
+
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-600">제외 사유</span>
+                    <select
+                      value={
+                        form.survey_excluded
+                          ? form.survey_exclude_reason || ''
+                          : form.survey_exclude_reason || getAutoSurveyExcludeReason(form)
+                      }
+                      onChange={(e) => setForm({ ...form, survey_exclude_reason: e.target.value })}
+                      disabled={!form.survey_excluded}
+                      className={`px-2.5 py-1.5 border rounded-lg text-xs bg-white min-w-[140px] ${
+                        form.survey_excluded
+                          ? 'border-rose-300 text-rose-800 font-semibold'
+                          : 'border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      <option value="">사유 선택</option>
+                      {SURVEY_EXCLUDE_REASONS.map((reason) => (
+                        <option key={reason} value={reason}>
+                          {reason}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  제외 시 설문 메일 발송 대상 및 응답률 모수에서 자동 제외되며, 대기업·이메일 누락 기업은 기본 사유가 자동 표시됩니다.
                 </div>
               </div>
 

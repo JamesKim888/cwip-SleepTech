@@ -124,7 +124,11 @@ export default function SurveysPage() {
   const handleIssueAllActive = async () => {
     if (!activeSurveyId) return;
     const activeIds = companies
-      .filter((c) => c.activity_status === 'ACTIVE_SLEEPTECH' || c.activity_status === 'NEEDS_REVIEW')
+      .filter(
+        (c) =>
+          !c.survey_excluded &&
+          (c.activity_status === 'ACTIVE_SLEEPTECH' || c.activity_status === 'NEEDS_REVIEW')
+      )
       .map((c) => c.id);
     const res = await api.post(`/api/surveys/${activeSurveyId}/invitations/batch`, {
       company_ids: activeIds,
@@ -188,20 +192,40 @@ export default function SurveysPage() {
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  // 진행단계별 집계 (누적 현황)
+  // 유효 설문대상 vs 설문제외 분리
+  const activeInvitations = useMemo(
+    () => invitations.filter((i) => !i.survey_excluded),
+    [invitations]
+  );
+  const excludedInvitations = useMemo(
+    () => invitations.filter((i) => Boolean(i.survey_excluded)),
+    [invitations]
+  );
+
+  // 진행단계별 집계 (유효 설문대상 기준)
   const stageStats = useMemo(() => {
-    const total = invitations.length;
-    const emailSent = invitations.filter((i) => i.email_status === 'SENT').length;
-    const phoneCalled = invitations.filter((i) => i.phone_called).length;
-    const receiptConfirmed = invitations.filter((i) => i.receipt_confirmed).length;
-    const submitted = invitations.filter((i) => i.status === 'SUBMITTED').length;
-    const notStarted = invitations.filter((i) => (i.progress_stage || 'NOT_STARTED') === 'NOT_STARTED').length;
-    const memoCount = invitations.filter((i) => Boolean((i.progress_memo || '').trim())).length;
-    return { total, emailSent, phoneCalled, receiptConfirmed, submitted, notStarted, memoCount };
-  }, [invitations]);
+    const total = activeInvitations.length;
+    const emailSent = activeInvitations.filter((i) => i.email_status === 'SENT').length;
+    const phoneCalled = activeInvitations.filter((i) => i.phone_called).length;
+    const receiptConfirmed = activeInvitations.filter((i) => i.receipt_confirmed).length;
+    const submitted = activeInvitations.filter((i) => i.status === 'SUBMITTED').length;
+    const notStarted = activeInvitations.filter((i) => (i.progress_stage || 'NOT_STARTED') === 'NOT_STARTED').length;
+    const memoCount = activeInvitations.filter((i) => Boolean((i.progress_memo || '').trim())).length;
+    return {
+      total,
+      excluded: excludedInvitations.length,
+      emailSent,
+      phoneCalled,
+      receiptConfirmed,
+      submitted,
+      notStarted,
+      memoCount,
+    };
+  }, [activeInvitations, excludedInvitations.length]);
 
   const filteredInvitations = useMemo(() => {
-    return invitations.filter((inv) => {
+    const pool = stageFilter === 'EXCLUDED' ? excludedInvitations : activeInvitations;
+    return pool.filter((inv) => {
       const stg = (inv.progress_stage || 'NOT_STARTED') as SurveyProgressStage;
       if (stageFilter === 'NOT_STARTED' && stg !== 'NOT_STARTED') return false;
       if (stageFilter === 'EMAIL_SENT' && inv.email_status !== 'SENT') return false;
@@ -222,11 +246,12 @@ export default function SurveysPage() {
         const matchEmail = (inv.company_email || inv.respondent_email || '').toLowerCase().includes(q);
         const matchPhone = (inv.company_phone || '').toLowerCase().includes(q);
         const matchMemo = (inv.progress_memo || '').toLowerCase().includes(q);
-        if (!matchName && !matchEmail && !matchPhone && !matchMemo) return false;
+        const matchReason = (inv.survey_exclude_reason || '').toLowerCase().includes(q);
+        if (!matchName && !matchEmail && !matchPhone && !matchMemo && !matchReason) return false;
       }
       return true;
     });
-  }, [invitations, stageFilter, emailFilter, searchInv]);
+  }, [activeInvitations, excludedInvitations, stageFilter, emailFilter, searchInv]);
 
   const visibleInvitations = showAllRows ? filteredInvitations : filteredInvitations.slice(0, 100);
 
@@ -532,7 +557,7 @@ export default function SurveysPage() {
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2.5 text-xs">
         <div className="flex flex-wrap gap-1.5">
           {[
-            { v: '', l: `전체 (${invitations.length})` },
+            { v: '', l: `설문대상 (${stageStats.total})` },
             { v: 'NOT_STARTED', l: `발송대기 (${stageStats.notStarted})` },
             { v: 'NEED_CALL', l: '발송후 통화필요' },
             { v: 'PHONE_CALLED', l: `전화통화 (${stageStats.phoneCalled})` },
@@ -550,6 +575,18 @@ export default function SurveysPage() {
               {t.l}
             </button>
           ))}
+          {stageStats.excluded > 0 && (
+            <button
+              onClick={() => setStageFilter(stageFilter === 'EXCLUDED' ? '' : 'EXCLUDED')}
+              className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap ${
+                stageFilter === 'EXCLUDED'
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              설문제외 ({stageStats.excluded})
+            </button>
+          )}
         </div>
 
         <div className="relative flex-1 min-w-[220px]">
@@ -675,6 +712,11 @@ export default function SurveysPage() {
                       >
                         {inv.company_name}
                       </Link>
+                      {inv.survey_excluded && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">
+                          설문제외{inv.survey_exclude_reason ? ` · ${inv.survey_exclude_reason}` : ''}
+                        </span>
+                      )}
                       {inv.progress_memo && (
                         <div className="text-[11px] text-amber-700 truncate mt-0.5" title={inv.progress_memo}>
                           메모: {inv.progress_memo}
@@ -824,7 +866,7 @@ export default function SurveysPage() {
                     {/* 조회 및 발송: 메일발송 + 세부정보 + 설문결과 */}
                     <td className="px-3 py-3 whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1.5">
-                        {canEdit && (
+                        {canEdit && !inv.survey_excluded && (
                           <button
                             onClick={() => inv.has_valid_email && openSingleEmailModal(inv)}
                             disabled={!inv.has_valid_email}

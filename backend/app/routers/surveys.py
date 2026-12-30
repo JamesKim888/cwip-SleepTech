@@ -174,6 +174,8 @@ def _to_invitation_out(inv: SurveyInvitation, is_viewer: bool = False) -> Invita
         progress_updated_by=inv.progress_updated_by or "",
         progress_updated_at=inv.progress_updated_at,
         progress_stage=_compute_progress_stage(inv),
+        survey_excluded=bool(inv.company.survey_excluded) if inv.company else False,
+        survey_exclude_reason=(inv.company.survey_exclude_reason or "") if inv.company else "",
         response=_to_response_out(inv.response, mask_pii=is_viewer) if inv.response else None,
     )
 
@@ -483,7 +485,7 @@ def create_invitations_batch(
         if cid in existing_company_ids:
             continue
         comp = db.get(Company, cid)
-        if not comp:
+        if not comp or bool(comp.survey_excluded):
             continue
         inv = SurveyInvitation(
             survey_id=survey_id,
@@ -620,8 +622,14 @@ def get_survey_email_status(
     submitted_count = 0
     phone_called_count = 0
     receipt_confirmed_count = 0
+    excluded_count = 0
+    eligible_total = 0
 
     for inv in invs:
+        if inv.company and bool(inv.company.survey_excluded):
+            excluded_count += 1
+            continue
+        eligible_total += 1
         emails = resolve_invitation_emails(inv)
         has_mail = len(emails) > 0
         if has_mail:
@@ -669,7 +677,8 @@ def get_survey_email_status(
             "remind_body": DEFAULT_REMIND_BODY,
         },
         "summary": {
-            "total_invitations": len(invs),
+            "total_invitations": eligible_total,
+            "excluded_count": excluded_count,
             "with_email": with_email,
             "without_email": without_email,
             "not_sent_eligible": not_sent_eligible,
@@ -854,8 +863,13 @@ def dispatch_survey_emails(
     target_ids: list[int] = []
     skipped_no_email = 0
     skipped_submitted = 0
+    skipped_excluded = 0
 
     for inv in invs:
+        if inv.company and bool(inv.company.survey_excluded):
+            if mode != "SELECTED" or inv.id in selected_id_set:
+                skipped_excluded += 1
+            continue
         es = inv.email_status or "NOT_SENT"
         has_mail = len(resolve_invitation_emails(inv)) > 0
 
@@ -900,7 +914,7 @@ def dispatch_survey_emails(
     if not target_ids:
         raise HTTPException(
             status_code=400,
-            detail=f"발송 조건에 해당하는 유효 이메일 보유 기업이 없습니다. (이메일 미등록 제외: {skipped_no_email}개사, 기응답 제외: {skipped_submitted}개사)",
+            detail=f"발송 조건에 해당하는 유효 이메일 보유 기업이 없습니다. (설문제외: {skipped_excluded}개사, 이메일 미등록: {skipped_no_email}개사, 기응답: {skipped_submitted}개사)",
         )
 
     dispatch_type_map = {
@@ -1003,7 +1017,11 @@ def list_survey_email_logs(
 @router.get("/api/public/survey-companies")
 def list_public_company_names(db: Session = Depends(get_db)):
     """공용 설문조사(/survey)에서 기업명 자동완성·선택을 위한 한글(가나다순) 정렬 목록 반환."""
-    rows = db.query(Company.id, Company.name, Company.region_sido).all()
+    rows = (
+        db.query(Company.id, Company.name, Company.region_sido)
+        .filter((Company.survey_excluded.is_(False)) | (Company.survey_excluded.is_(None)))
+        .all()
+    )
     items = [
         {"id": r[0], "name": clean_company_display_name(r[1]), "region_sido": r[2]}
         for r in rows
