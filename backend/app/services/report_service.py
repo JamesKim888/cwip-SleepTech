@@ -35,9 +35,14 @@ def _add_styled_table(doc: Document, headers: list[str], rows: list[list[str]]) 
                     run.font.size = Pt(9)
 
 
-def generate_analysis_report_docx(db: Session) -> bytes:
+def generate_analysis_report_docx(db: Session, survey_scope: str = "all") -> bytes:
     """과업지시서 IV. 성과품 규격: 설문조사 결과 및 산업현황 분석 보고서 초안(.docx, HWP 호환)."""
-    companies = db.query(Company).order_by(Company.global_fit_score.desc()).all()
+    scope = survey_scope if survey_scope in ("all", "included") else "all"
+    all_companies = db.query(Company).order_by(Company.global_fit_score.desc()).all()
+    survey_included = [c for c in all_companies if not bool(c.survey_excluded)]
+    survey_excluded = [c for c in all_companies if bool(c.survey_excluded)]
+    companies = survey_included if scope == "included" else all_companies
+
     invitations = db.query(SurveyInvitation).all()
     eligible_invs = [i for i in invitations if not (i.company and bool(i.company.survey_excluded))]
     submitted = [i for i in invitations if i.status == "SUBMITTED" and i.response is not None]
@@ -54,8 +59,10 @@ def generate_analysis_report_docx(db: Session) -> bytes:
     for run in title.runs:
         run.font.color.rgb = RGBColor(0x1E, 0x3A, 0x5F)
 
+    scope_desc = "설문대상 기업 기준" if scope == "included" else "전체 기업 기준 (설문대상·설문제외 구분)"
     meta = doc.add_paragraph(
         f"발주기관: 창원산업진흥원  |  생성일시: {datetime.now().strftime('%Y-%m-%d %H:%M')}  |  "
+        f"집계기준: {scope_desc}  |  "
         "비고: 본 문서는 한글(HWP)에서 바로 열어 최종 편집할 수 있도록 구조화되었습니다."
     )
     meta.runs[0].font.size = Pt(9.5)
@@ -64,18 +71,21 @@ def generate_analysis_report_docx(db: Session) -> bytes:
     doc.add_heading("1. 기업 발굴 및 슬립테크 기업활동 검증 결과", level=1)
     doc.add_paragraph(
         f"홈페이지, 특허(KIPRIS), 국가R&D(NTIS), 협회 회원사, 전시박람회 등 다중 소스를 통해 "
-        f"총 {len(companies)}개 기업을 확보하였으며, AI 자동 분석 및 연구원 검증 결과 "
-        f"실제 슬립테크 기업활동을 영위하는 적합 기업은 {len(active_companies)}개사"
+        f"총 {len(all_companies)}개 기업을 확보하였으며, 이 중 설문대상은 {len(survey_included)}개사, "
+        f"설문제외는 {len(survey_excluded)}개사로 구분되었습니다. "
+        f"AI 자동 분석 및 연구원 검증 결과 실제 슬립테크 기업활동을 영위하는 적합 기업은 {len(active_companies)}개사"
         f"({round(len(active_companies)/max(1,len(companies))*100, 1)}%)로 확인되었습니다."
     )
     _add_styled_table(
         doc,
-        ["검증 단계", "기업 수", "비율(%)", "비고"],
+        ["검증·대상 구분", "기업 수", "비율(%)", "비고"],
         [
-            ["총 확보·등록 기업", f"{len(companies)}개사", "100.0%", "멀티소스 발굴 + 기존 DB"],
-            ["슬립테크 활동 확인(적합)", f"{len(active_companies)}개사", f"{round(len(active_companies)/max(1,len(companies))*100,1)}%", "최종 분석 대상 모수"],
+            ["총 확보·등록 기업", f"{len(all_companies)}개사", "100.0%", "멀티소스 발굴 + 기존 DB"],
+            ["설문대상 기업", f"{len(survey_included)}개사", f"{round(len(survey_included)/max(1,len(all_companies))*100,1)}%", "수요조사 발송·응답률 모수"],
+            ["설문제외 기업", f"{len(survey_excluded)}개사", f"{round(len(survey_excluded)/max(1,len(all_companies))*100,1)}%", "대기업·이메일 누락·기타 제외사유 적용"],
+            ["슬립테크 활동 확인(적합)", f"{len(active_companies)}개사", f"{round(len(active_companies)/max(1,len(companies))*100,1)}%", "활동 검증 적합 모수"],
             ["추가 확인·미검증", f"{len(review_companies)}개사", f"{round(len(review_companies)/max(1,len(companies))*100,1)}%", "후속 확인 진행"],
-            ["비슬립테크·활동중단(제외)", f"{len(excluded_companies)}개사", f"{round(len(excluded_companies)/max(1,len(companies))*100,1)}%", "단순유통·사업중단 등 제외"],
+            ["비슬립테크·활동중단(활동제외)", f"{len(excluded_companies)}개사", f"{round(len(excluded_companies)/max(1,len(companies))*100,1)}%", "단순유통·사업중단 등 제외"],
         ],
     )
 
@@ -118,9 +128,23 @@ def generate_analysis_report_docx(db: Session) -> bytes:
 
     doc.add_heading("3. 기업 대상 수요조사 항목별 분석 (Q1~Q19)", level=1)
     doc.add_paragraph(
-        f"총 설문대상 {len(eligible_invs)}개사 중 {len(submitted)}개사가 응답을 완료하였습니다 "
+        f"전체 등록 기업 {len(all_companies)}개사 중 설문제외 {len(survey_excluded)}개사를 제외한 "
+        f"설문대상 {len(eligible_invs)}개사 중 {len(submitted)}개사가 응답을 완료하였습니다 "
         f"(응답률 {round(len(submitted)/max(1,len(eligible_invs))*100, 1)}%)."
     )
+    if survey_excluded:
+        reason_counter = Counter((c.survey_exclude_reason or "미지정").strip() or "미지정" for c in survey_excluded)
+        ex_rows = [
+            [
+                reason,
+                f"{cnt}개사",
+                f"{round(cnt / len(survey_excluded) * 100, 1)}%",
+            ]
+            for reason, cnt in reason_counter.most_common()
+        ]
+        ex_rows.append(["합계 (설문제외 전체)", f"{len(survey_excluded)}개사", "100.0%"])
+        _add_styled_table(doc, ["설문제외 사유", "기업 수", "제외기업 내 비중(%)"], ex_rows)
+        doc.add_paragraph("")
     doc.add_paragraph(draft["part1"])
     doc.add_paragraph(draft["part2"])
 

@@ -712,6 +712,46 @@ def test_survey_email_automation(monkeypatch):
         st_ex = client.get(f"/api/surveys/{survey_id}/email-status", headers=admin_hdr).json()
         assert st_ex["summary"]["excluded_count"] >= 3
 
+        # 10. 다운로드 파일(Excel / DOCX)에 설문제외 구분 및 범위 필터 반영 검증
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from docx import Document
+
+        xlsx_all = client.get("/api/exports/excel?survey_scope=all", headers=admin_hdr)
+        assert xlsx_all.status_code == 200
+        wb_all = load_workbook(BytesIO(xlsx_all.content))
+        assert "6_설문제외기업" in wb_all.sheetnames
+        ws_master = wb_all["2_기업마스터DB"]
+        master_headers = [cell.value for cell in ws_master[1]]
+        assert "설문대상구분" in master_headers
+        assert "설문제외사유" in master_headers
+        ws_ex = wb_all["6_설문제외기업"]
+        ex_rows = list(ws_ex.iter_rows(min_row=2, values_only=True))
+        assert len(ex_rows) >= 3
+        assert any(r[1] == custom_comp["name"] and r[2] == "제약회사" for r in ex_rows)
+
+        xlsx_inc = client.get("/api/exports/excel?survey_scope=included", headers=admin_hdr)
+        assert xlsx_inc.status_code == 200
+        wb_inc = load_workbook(BytesIO(xlsx_inc.content))
+        inc_rows = list(wb_inc["2_기업마스터DB"].iter_rows(min_row=2, values_only=True))
+        assert all(r[2] == "설문대상" for r in inc_rows)
+
+        xlsx_only_ex = client.get("/api/exports/excel?survey_scope=excluded", headers=admin_hdr)
+        assert xlsx_only_ex.status_code == 200
+        wb_only_ex = load_workbook(BytesIO(xlsx_only_ex.content))
+        only_ex_rows = list(wb_only_ex["2_기업마스터DB"].iter_rows(min_row=2, values_only=True))
+        assert len(only_ex_rows) >= 3
+        assert all(r[2] == "설문제외" for r in only_ex_rows)
+
+        docx_all = client.get("/api/exports/report-docx?survey_scope=all", headers=admin_hdr)
+        assert docx_all.status_code == 200
+        doc = Document(BytesIO(docx_all.content))
+        all_doc_text = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+            cell.text for tbl in doc.tables for row in tbl.rows for cell in row.cells
+        )
+        assert "설문제외" in all_doc_text
+        assert "제약회사" in all_doc_text
+
         # 제외 해제 저장 시 사유 초기화 확인
         restore_ex = client.post(
             "/api/companies/survey-exclusions/save",

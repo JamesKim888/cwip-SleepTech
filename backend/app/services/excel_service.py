@@ -1,3 +1,4 @@
+from collections import Counter
 from io import BytesIO
 from typing import Any
 from openpyxl import Workbook, load_workbook
@@ -24,6 +25,19 @@ from app.services.scoring_service import (
 HEADER_FILL = PatternFill(start_color="1E3A5F", end_color="1E3A5F", fill_type="solid")
 HEADER_FONT = Font(color="FFFFFF", bold=True, size=10)
 SUB_FILL = PatternFill(start_color="E8F0FE", end_color="E8F0FE", fill_type="solid")
+EXCLUDED_ROW_FILL = PatternFill(start_color="FFF1F2", end_color="FFF1F2", fill_type="solid")
+EXCLUDED_CELL_FONT = Font(color="9F1239", bold=True, size=10)
+
+SURVEY_EXCLUDE_REASON_ORDER = [
+    "대기업",
+    "금융·보험사",
+    "제약회사",
+    "식품회사",
+    "화장품",
+    "중복법인",
+    "이메일 누락",
+    "기타",
+]
 
 
 def _style_header(ws, row_idx: int = 1) -> None:
@@ -214,10 +228,24 @@ def import_companies_from_excel(db: Session, file_bytes: bytes, update_existing:
     return {"created": created, "updated": updated, "skipped_duplicates": skipped, "errors": errors}
 
 
-def export_deliverable_excel(db: Session) -> bytes:
-    """과업지시서 IV. 성과품 규격: 다중 시트 기업 데이터베이스 엑셀 생성."""
-    companies = db.query(Company).order_by(Company.global_fit_score.desc(), Company.id.asc()).all()
+def export_deliverable_excel(db: Session, survey_scope: str = "all") -> bytes:
+    """과업지시서 IV. 성과품 규격: 다중 시트 기업 데이터베이스 엑셀 생성 (설문제외 구분 포함)."""
+    scope = survey_scope if survey_scope in ("all", "included", "excluded") else "all"
+    all_companies = db.query(Company).order_by(Company.global_fit_score.desc(), Company.id.asc()).all()
     invitations = db.query(SurveyInvitation).all()
+
+    survey_included_all = [c for c in all_companies if not bool(c.survey_excluded)]
+    survey_excluded_all = [c for c in all_companies if bool(c.survey_excluded)]
+
+    if scope == "included":
+        companies = survey_included_all
+        scope_label = "설문대상 기업만"
+    elif scope == "excluded":
+        companies = survey_excluded_all
+        scope_label = "설문제외 기업만"
+    else:
+        companies = all_companies
+        scope_label = "전체 기업 (설문대상·설문제외 구분 포함)"
 
     wb = Workbook()
 
@@ -226,24 +254,33 @@ def export_deliverable_excel(db: Session) -> bytes:
     ws1.title = "1_현황요약"
     ws1.append(["창원산업진흥원 슬립테크 연관 기업 및 산업 현황조사 - 기업 DB 요약"])
     ws1["A1"].font = Font(bold=True, size=14, color="1E3A5F")
-    ws1.append([])
+    ws1.append([f"출력 범위: {scope_label} (전체 {len(all_companies)}개사 · 설문대상 {len(survey_included_all)}개사 · 설문제외 {len(survey_excluded_all)}개사)"])
+    ws1["A2"].font = Font(size=10, color="475569")
 
-    total = len(companies)
-    active_list = [c for c in companies if c.activity_status == "ACTIVE_SLEEPTECH"]
-    review_list = [c for c in companies if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
-    excluded_list = [c for c in companies if c.activity_status in ("NON_SLEEPTECH", "INACTIVE")]
+    total = len(all_companies)
+    active_list = [c for c in all_companies if c.activity_status == "ACTIVE_SLEEPTECH"]
+    review_list = [c for c in all_companies if c.activity_status in ("NEEDS_REVIEW", "UNVERIFIED")]
+    inactive_excluded_list = [c for c in all_companies if c.activity_status in ("NON_SLEEPTECH", "INACTIVE")]
     eligible_invs = [i for i in invitations if not (i.company and bool(i.company.survey_excluded))]
     submitted_invs = [i for i in invitations if i.status == "SUBMITTED" and i.response is not None]
-    global_candidates = [c for c in active_list if c.global_fit_score >= 65]
+    if scope == "included":
+        filtered_submitted_invs = [i for i in submitted_invs if not (i.company and bool(i.company.survey_excluded))]
+    elif scope == "excluded":
+        filtered_submitted_invs = [i for i in submitted_invs if i.company and bool(i.company.survey_excluded)]
+    else:
+        filtered_submitted_invs = submitted_invs
+    global_candidates = [c for c in companies if c.activity_status == "ACTIVE_SLEEPTECH" and c.global_fit_score >= 65]
 
     ws1.append(["구분 (모수 검증 퍼널)", "기업 수(개사)", "비중(%)"])
     _style_header(ws1, 3)
     funnel_rows = [
         ("총 발굴·등록 기업", total, 100.0 if total else 0.0),
+        ("설문대상 기업", len(survey_included_all), round(len(survey_included_all) / total * 100, 1) if total else 0.0),
+        ("설문제외 기업", len(survey_excluded_all), round(len(survey_excluded_all) / total * 100, 1) if total else 0.0),
         ("슬립테크 기업활동 확인(적합)", len(active_list), round(len(active_list) / total * 100, 1) if total else 0.0),
         ("추가 확인·미검증", len(review_list), round(len(review_list) / total * 100, 1) if total else 0.0),
-        ("비슬립테크·활동중단(제외)", len(excluded_list), round(len(excluded_list) / total * 100, 1) if total else 0.0),
-        ("수요조사(설문) 응답 완료", len(submitted_invs), round(len(submitted_invs) / max(1, len(eligible_invs)) * 100, 1) if eligible_invs else 0.0),
+        ("비슬립테크·활동중단(활동제외)", len(inactive_excluded_list), round(len(inactive_excluded_list) / total * 100, 1) if total else 0.0),
+        ("수요조사(설문) 응답 완료 (설문대상 모수 대비)", len(submitted_invs), round(len(submitted_invs) / max(1, len(eligible_invs)) * 100, 1) if eligible_invs else 0.0),
         ("국제협력·해외실증 유망기업(65점+)", len(global_candidates), round(len(global_candidates) / max(1, len(active_list)) * 100, 1) if active_list else 0.0),
     ]
     for r in funnel_rows:
@@ -251,29 +288,49 @@ def export_deliverable_excel(db: Session) -> bytes:
 
     ws1.append([])
     cat_start = ws1.max_row + 1
-    ws1.append(["슬립테크 세부 분야", "활동확인 기업수", "전체 등록수"])
+    ws1.append(["슬립테크 세부 분야", "활동확인 기업수", "설문대상 기업수", "전체 등록수"])
     _style_header(ws1, cat_start)
     for code, label in CATEGORY_LABELS.items():
         act_cnt = sum(1 for c in active_list if c.primary_category == code)
-        all_cnt = sum(1 for c in companies if c.primary_category == code)
-        ws1.append([label, act_cnt, all_cnt])
+        inc_cnt = sum(1 for c in survey_included_all if c.primary_category == code)
+        all_cnt = sum(1 for c in all_companies if c.primary_category == code)
+        ws1.append([label, act_cnt, inc_cnt, all_cnt])
+
+    # 설문제외 사유별 현황 표
+    ws1.append([])
+    ex_reason_start = ws1.max_row + 1
+    ws1.append(["설문제외 사유별 현황", "기업 수(개사)", "제외기업 내 비중(%)"])
+    _style_header(ws1, ex_reason_start)
+    reason_counts = Counter((c.survey_exclude_reason or "미지정").strip() or "미지정" for c in survey_excluded_all)
+    ordered_reasons = list(SURVEY_EXCLUDE_REASON_ORDER)
+    for extra_r in sorted(reason_counts.keys()):
+        if extra_r not in ordered_reasons:
+            ordered_reasons.append(extra_r)
+    for reason in ordered_reasons:
+        cnt = reason_counts.get(reason, 0)
+        if cnt == 0 and reason not in SURVEY_EXCLUDE_REASON_ORDER:
+            continue
+        pct = round(cnt / len(survey_excluded_all) * 100, 1) if survey_excluded_all else 0.0
+        ws1.append([reason, cnt, pct])
+    ws1.append(["합계 (설문제외 전체)", len(survey_excluded_all), 100.0 if survey_excluded_all else 0.0])
 
     chart = BarChart()
     chart.title = "세부 분야별 슬립테크 기업 분포"
     chart.y_axis.title = "기업 수"
-    data_ref = Reference(ws1, min_col=2, max_col=3, min_row=cat_start, max_row=cat_start + len(CATEGORY_LABELS))
+    data_ref = Reference(ws1, min_col=2, max_col=4, min_row=cat_start, max_row=cat_start + len(CATEGORY_LABELS))
     cats_ref = Reference(ws1, min_col=1, min_row=cat_start + 1, max_row=cat_start + len(CATEGORY_LABELS))
     chart.add_data(data_ref, titles_from_data=True)
     chart.set_categories(cats_ref)
     chart.width = 16
     chart.height = 10
-    ws1.add_chart(chart, "E3")
+    ws1.add_chart(chart, "F3")
     _auto_fit_columns(ws1)
 
-    # Sheet 2: 기업 마스터 DB (전체)
+    # Sheet 2: 기업 마스터 DB (설문대상/설문제외 구분 및 사유 포함)
     ws2 = wb.create_sheet("2_기업마스터DB")
     ws2.append([
-        "연번", "기업명", "사업자등록번호", "대표자", "시도", "시군구", "본사주소",
+        "연번", "기업명", "설문대상구분", "설문제외사유",
+        "사업자등록번호", "대표자", "시도", "시군구", "본사주소",
         "기업규모", "주력분야", "사업화단계", "주요기술및사업특징",
         "핵심기술", "생산제품", "특허건수", "인증·인허가", "R&D실적",
         "해외진출경험", "진출희망국가", "국제협력의향", "해외실증적합도",
@@ -284,8 +341,13 @@ def export_deliverable_excel(db: Session) -> bytes:
         src_str = " / ".join(
             f"[{r.get('channel','')}] {r.get('label','')}" for r in (c.discovery_sources or [])
         ) or c.data_source
+        is_ex = bool(c.survey_excluded)
         ws2.append([
-            c.seq_no or idx, c.name, c.business_reg_no or "", c.ceo_name, c.region_sido, c.region_sigungu,
+            c.seq_no or idx,
+            c.name,
+            "설문제외" if is_ex else "설문대상",
+            (c.survey_exclude_reason or "") if is_ex else "",
+            c.business_reg_no or "", c.ceo_name, c.region_sido, c.region_sigungu,
             c.address, SIZE_LABELS.get(c.company_size, c.company_size),
             CATEGORY_LABELS.get(c.primary_category, c.primary_category),
             STAGE_LABELS.get(c.business_stage, c.business_stage),
@@ -295,19 +357,30 @@ def export_deliverable_excel(db: Session) -> bytes:
             ACTIVITY_LABELS.get(c.activity_status, c.activity_status), c.sleeptech_relevance_score,
             src_str, c.website, c.company_phone or c.contact_phone, c.company_email or c.contact_email,
         ])
+        if is_ex:
+            cur_row = ws2.max_row
+            for cell in ws2[cur_row]:
+                cell.fill = EXCLUDED_ROW_FILL
+            ws2.cell(row=cur_row, column=3).font = EXCLUDED_CELL_FONT
+            ws2.cell(row=cur_row, column=4).font = EXCLUDED_CELL_FONT
+    ws2.auto_filter.ref = ws2.dimensions
     _auto_fit_columns(ws2)
 
     # Sheet 3: 슬립테크 기업활동 검증 근거
     ws3 = wb.create_sheet("3_활동여부검증")
     ws3.append([
-        "기업명", "활동판정", "AI적합도(0~100)", "홈페이지·제품확인", "최근3년특허",
-        "최근3년R&D", "협회·전시회참가", "정상영업확인", "검증근거메모", "제외사유", "검증자",
+        "기업명", "설문대상구분", "설문제외사유",
+        "활동판정", "AI적합도(0~100)", "홈페이지·제품확인", "최근3년특허",
+        "최근3년R&D", "협회·전시회참가", "정상영업확인", "검증근거메모", "활동검증 제외사유", "검증자",
     ])
     _style_header(ws3)
     for c in companies:
         chk = c.evidence_checklist or {}
+        is_ex = bool(c.survey_excluded)
         ws3.append([
             c.name,
+            "설문제외" if is_ex else "설문대상",
+            (c.survey_exclude_reason or "") if is_ex else "",
             ACTIVITY_LABELS.get(c.activity_status, c.activity_status),
             c.sleeptech_relevance_score,
             "O" if chk.get("homepage_product") else "X",
@@ -319,12 +392,20 @@ def export_deliverable_excel(db: Session) -> bytes:
             c.exclusion_reason,
             c.verified_by,
         ])
+        if is_ex:
+            cur_row = ws3.max_row
+            for cell in ws3[cur_row]:
+                cell.fill = EXCLUDED_ROW_FILL
+            ws3.cell(row=cur_row, column=2).font = EXCLUDED_CELL_FONT
+            ws3.cell(row=cur_row, column=3).font = EXCLUDED_CELL_FONT
+    ws3.auto_filter.ref = ws3.dimensions
     _auto_fit_columns(ws3)
 
     # Sheet 4: 수요조사(설문) 응답 데이터 (구글 설문지 Q1~Q19 전 문항)
     ws4 = wb.create_sheet("4_설문응답데이터")
     ws4.append([
-        "기업명(Q2-1)", "설립연도(Q2-2)", "본사소재지(Q2-3)",
+        "기업명(Q2-1)", "설문대상구분", "설문제외사유",
+        "설립연도(Q2-2)", "본사소재지(Q2-3)",
         "2024매출(Q2-5)", "2025매출(Q2-5)", "2026예상매출(Q2-5)",
         "총인원(Q2-6)", "슬립테크인원(Q2-6)", "기업규모(Q3)",
         "응답자(Q1-1)", "직위(Q1-2)", "부서(Q2-4)", "회사전화(Q1-3)", "휴대폰(Q1-4)", "이메일(Q1-5)",
@@ -336,7 +417,7 @@ def export_deliverable_excel(db: Session) -> bytes:
         "개인정보동의", "응답채널",
     ])
     _style_header(ws4)
-    for inv in submitted_invs:
+    for inv in filtered_submitted_invs:
         r = inv.response
         a = decrypt_answers_dict(r.answers_json, mask_pii=False)
         rev = a.get("q1_4_revenue_grid") or {}
@@ -344,8 +425,11 @@ def export_deliverable_excel(db: Session) -> bytes:
         dept = a.get("q3_3_department", "")
         if dept == "기타" and a.get("q3_3_department_other"):
             dept = f"기타({a.get('q3_3_department_other')})"
+        is_ex = bool(inv.company and inv.company.survey_excluded)
         ws4.append([
             a.get("q1_1_company_name") or (inv.company.name if inv.company else ""),
+            "설문제외" if is_ex else "설문대상",
+            (inv.company.survey_exclude_reason or "") if is_ex and inv.company else "",
             a.get("q1_2_founded_year", ""),
             a.get("q1_3_region", ""),
             rev.get("2024년 연간 매출액", ""),
@@ -386,19 +470,48 @@ def export_deliverable_excel(db: Session) -> bytes:
     # Sheet 5: 국제협력·해외실증 유망기업
     ws5 = wb.create_sheet("5_해외실증유망기업")
     ws5.append([
-        "순위", "기업명", "주력분야", "소재지", "사업화단계", "해외실증적합도",
+        "순위", "기업명", "설문대상구분", "주력분야", "소재지", "사업화단계", "해외실증적합도",
         "특허수", "보유인증", "진출희망국가", "국제협력의향", "핵심기술",
     ])
     _style_header(ws5)
     for rank, c in enumerate(global_candidates, start=1):
         ws5.append([
-            rank, c.name, CATEGORY_LABELS.get(c.primary_category, c.primary_category),
+            rank, c.name,
+            "설문제외" if bool(c.survey_excluded) else "설문대상",
+            CATEGORY_LABELS.get(c.primary_category, c.primary_category),
             f"{c.region_sido} {c.region_sigungu}".strip(),
             STAGE_LABELS.get(c.business_stage, c.business_stage),
             c.global_fit_score, c.patent_count, c.certifications,
             c.target_countries, c.international_interest, c.core_tech,
         ])
     _auto_fit_columns(ws5)
+
+    # Sheet 6: 설문제외 기업 전용 목록
+    ws6 = wb.create_sheet("6_설문제외기업")
+    ws6.append([
+        "연번", "기업명", "설문제외사유", "사업자등록번호", "대표자",
+        "기업규모", "주력분야", "소재지", "전체주소", "회사전화번호", "회사이메일", "슬립테크활동여부",
+    ])
+    _style_header(ws6)
+    for idx, c in enumerate(survey_excluded_all, start=1):
+        ws6.append([
+            c.seq_no or idx,
+            c.name,
+            c.survey_exclude_reason or "",
+            c.business_reg_no or "",
+            c.ceo_name,
+            SIZE_LABELS.get(c.company_size, c.company_size),
+            CATEGORY_LABELS.get(c.primary_category, c.primary_category),
+            c.region_sido,
+            c.address,
+            c.company_phone or c.contact_phone,
+            c.company_email or c.contact_email,
+            ACTIVITY_LABELS.get(c.activity_status, c.activity_status),
+        ])
+        cur_row = ws6.max_row
+        ws6.cell(row=cur_row, column=3).font = EXCLUDED_CELL_FONT
+    ws6.auto_filter.ref = ws6.dimensions
+    _auto_fit_columns(ws6)
 
     buf = BytesIO()
     wb.save(buf)
